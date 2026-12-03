@@ -85,6 +85,8 @@
     if (expected === '万元' && unit === '元') return {value:value / 10000, unit:'万元'};
     if (expected === '万元' && unit === '亿元') return {value:value * 10000, unit:'万元'};
     if (expected === '套或间' && /^(套|间)$/.test(unit)) return {value, unit};
+    if ((field.code === 'T031.tax_value' && unit === '%') ||
+        (field.code === 'T038.change_value' && (unit === '%' || unit === '百分点'))) return {value, unit};
     if (field.code === 'T025.quantity' && quantityUnit.test(unit)) return {value, unit};
     if (field.code === 'T025.unit_price' && unit.startsWith('元/') && quantityUnit.test(unit.slice(2))) return {value, unit};
     return null;
@@ -714,7 +716,8 @@
       const rowKey=String(row.rowKey ?? 'project').trim();
       output.push({code:field.code,...cell,rowKey,recordKey:key(kind,field.entityId || entity(field.code),rowKey),
         kind,status:row.status,sourceStatus:row.status,source:row.source.trim(),location:row.location.trim(),
-        scopeLabel:typeof row.scopeLabel==='string' ? row.scopeLabel.trim() : '', ...(row.url ? {url:row.url} : {}),excerpt:''});
+        scopeLabel:typeof row.scopeLabel==='string' ? row.scopeLabel.trim() : '', ...(row.url ? {url:row.url} : {}),
+        excerpt:typeof row.excerpt==='string' ? row.excerpt.trim() : ''});
     }
   }
 

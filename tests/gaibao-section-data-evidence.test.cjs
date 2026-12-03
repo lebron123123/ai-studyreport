@@ -451,6 +451,19 @@ test('历史资料严格按账号、项目和正式阶段取数，不能读取�
   assert.equal(cells(legacyRun({values:[good]},{legacy:null},cache),code).length,0);
 });
 
+test('税率和敏感性变动保留具体单位，未知单位和目录占位值不能进入清单',()=>{
+  const tax='T031.tax_value', change='T038.change_value';
+  const data=legacyRun({values:[
+    legacyReceipt(tax,9,{rowKey:'tax:vat',unit:'%'}),
+    legacyReceipt(tax,12,{rowKey:'tax:unknown',unit:'按税率单位'}),
+    legacyReceipt(change,10,{rowKey:'change:growth',unit:'%'}),
+    legacyReceipt(change,-5,{rowKey:'change:occupancy',unit:'百分点'}),
+    legacyReceipt(change,99,{rowKey:'change:unknown',unit:'%或百分点'})
+  ]});
+  assert.deepEqual(cells(data,tax).map(row=>[row.value,row.unit]),[[9,'%']]);
+  assert.deepEqual(cells(data,change).map(row=>[row.value,row.unit]),[[10,'%'],[-5,'百分点']]);
+});
+
 test('旧项目网页只取登记允许的字段，历史报价的日期、数值和网址保留，禁止不安全的网址',()=>{
   const code='T012.monthly_unit', date='T012.observed_date';
   const url='https://example.gov.cn/samples/2025';

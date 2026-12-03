@@ -22,7 +22,7 @@ function note(value, maxLength, label) {
   return value.trim();
 }
 
-function normalizeValue(field, raw) {
+export function normalizeFieldValue(field, raw) {
   if (raw == null || raw === '') return null;
   if (field.kind === 'text') return note(raw, 10000, field.label) || null;
   if (field.kind === 'integer' || field.kind === 'number') {
@@ -55,7 +55,7 @@ function prepareChange(change, rentConfirmation = false) {
   if (field.entityId === 'T012' && rowKey === 'project') fail(400, '每条竞品调查须使用独立报价行');
   if (field.code === rentCode && rowKey === 'project' && status === 'confirmed' && !rentConfirmation) fail(400, '请在租金试点核对竞品并确认统一单价');
   const source = note(change.source, 2000, '来源'), reason = note(change.reason, 2000, '原因');
-  const value = normalizeValue(field, change.value);
+  const value = normalizeFieldValue(field, change.value);
   if (status === 'confirmed' && (value === null || !source)) fail(400, '确认采用前必须填写数据和来源');
   if (status === 'not_applicable' && (field.required || !reason || value !== null)) fail(400, '仅按事项填写的字段可标不适用，须填写原因并留空数值');
   return { code:field.code, kind:field.kind, rowKey, value, status, source, reason, materialRef:change.materialRef ?? null };

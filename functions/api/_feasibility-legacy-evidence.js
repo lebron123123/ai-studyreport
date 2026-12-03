@@ -5,6 +5,7 @@ import { businessCatalog } from './_feasibility-field-store.js';
 import { confirmedProjectRegions, legacyWebMaterials } from './_feasibility-legacy-web.js';
 import { legacyProjectFacts } from './_feasibility-legacy-project-facts.js';
 import { readConfirmedFinancialValues } from './_feasibility-legacy-finance.js';
+import { readLegacyReviewedFields } from './_feasibility-legacy-review.js';
 
 const maxFiles = 40;
 const maxText = 80000;
@@ -117,10 +118,11 @@ export async function readLegacyFieldEvidence(env,user,query) {
       webVersion=String(webCount)+'/'+String(web?.changed ?? '');
     }
   } catch {webAvailable=false;}
-  const projectVersion=()=>[row.updated_at,access.role,webAvailable?webVersion:'unavailable'].join(':');
+  const lifecycle=versionOnly ? null : legacyResearchLifecycle(data);
+  const reviewed=await readLegacyReviewedFields(env.DB,row.id,access.ownerUserId,lifecycle?.legacyResearchEpoch);
+  const projectVersion=()=>[row.updated_at,access.role,webAvailable?webVersion:'unavailable',reviewed.version].join(':');
   const state = {ok:true,legacy:true,userId:user.userId,username:user.username,projectId:row.id};
   if (versionOnly) return {...state,version:projectVersion()};
-  const lifecycle = legacyResearchLifecycle(data);
   const uploads=legacyUploads(data.kb);
   if (webCount>200) uploads.coverageLimited=true;
   if (webAvailable) {
@@ -140,7 +142,7 @@ export async function readLegacyFieldEvidence(env,user,query) {
   const financial = await readConfirmedFinancialValues(env.DB, snapshot);
   return {...state,...uploads,...financial,webAvailable,version:projectVersion(),legacyEpoch:lifecycle.legacyResearchEpoch,
     projectName:row.name,region:confirmedProjectRegions(data.project),
-    values:[...financial.values,...legacyProjectFacts(data.project,row.name)],
+    values:[...financial.values,...legacyProjectFacts(data.project,row.name),...reviewed.values],
     canReviewWeb:webScope.userId===webScope.ownerUserId && permissions.edit && !lifecycle.legacyResearchAbandoned,
     projectCanEdit:permissions.edit && !lifecycle.legacyResearchAbandoned,
     ...(query.get('includeCatalog') === '0' ? {} : {catalog:businessCatalog})};
