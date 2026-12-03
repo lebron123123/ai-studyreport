@@ -10,14 +10,14 @@
 .ffdb *, .ffdb *::before, .ffdb *::after { box-sizing:border-box; }
 .ffdb header,.ffdb footer,.ffdb nav,.ffdb-tabs,.ffdb-toolbar,.ffdb footer>div { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
 .ffdb header,.ffdb footer { justify-content:space-between; background:#f6f9fb; padding:10px 16px; }
-.ffdb header { border-bottom:1px solid #d6e1e8; border-radius:10px 10px 0 0; }
+.ffdb header { padding-block:7px; border-bottom:1px solid #d6e1e8; border-radius:10px 10px 0 0; }
 .ffdb h2 { font-size:22px; }
 .ffdb h2,.ffdb h3,.ffdb p { margin:4px 0; }
 .ffdb small,.ffdb label,.ffdb-field p { color:#486270; }
 .ffdb button { font:inherit; font-size:13px; cursor:pointer; background:#fff; color:#164961; border:1px solid #aec5d2; border-radius:5px; padding:6px 10px; line-height:1.4; }
 .ffdb button:disabled { opacity:.55; cursor:default; }
 .ffdb button[aria-pressed=true],.ffdb .ffdb-primary { background:#226351; border-color:#226351; color:#fff; }
-.ffdb [data-controls] { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; padding:8px 16px; }
+.ffdb [data-controls] { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; padding:6px 16px; }
 .ffdb [data-controls]>label { display:flex; align-items:center; gap:8px; max-width:510px; flex:1 1 330px; white-space:nowrap; }
 .ffdb [data-controls]>label select { flex:1; width:auto; min-width:160px; }
 .ffdb [data-body] { padding:4px 16px 8px; }
