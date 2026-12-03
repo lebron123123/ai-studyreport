@@ -20,50 +20,122 @@ function authHeaders(){ const t=getToken(); return t? {"Authorization":"Bearer "
 
 function showLoginModal(msg){
   if(document.getElementById("gate")) return;
-  document.body.insertAdjacentHTML("beforeend",
-    '<div id="gate" class="auth-gate">'
-    +'<div class="auth-card">'
-    +'<div class="auth-tabs"><button class="at-btn active" data-m="login">登 录</button><button class="at-btn" data-m="register">注 册</button></div>'
-    +(msg?'<div class="auth-message">'+msg+'</div>':'')
-    +'<label>用户名</label><input id="auName" type="text" placeholder="2-20位中英文/数字">'
-    +'<label>密码</label><input id="auPass" type="password" placeholder="至少6位">'
-    +'<div id="auInviteWrap" class="auth-invite" aria-hidden="true"><label>注册邀请码</label><input id="auInvite" type="text" placeholder="向管理员索取"></div>'
-    +'<button class="btn auth-submit" id="auSubmit">登 录</button>'
-    +'<div id="auErr" class="auth-error"></div>'
-    +'</div></div>');
+  document.body.insertAdjacentHTML("beforeend", `
+    <dialog id="gate" class="portal-login" aria-labelledby="auTitle">
+      <div class="portal-login__layout">
+        <div class="portal-login__backdrop" aria-hidden="true">
+          <img src="assets/portal-login-city.png" alt="" fetchpriority="high">
+        </div>
+        <header class="portal-login__identity">
+          <img class="portal-login__brand" src="assets/anju-construction-group.png" width="418" height="112" alt="安居集团">
+          <div class="portal-login__introduction">
+            <h1>可研报告工坊</h1>
+            <p>AI 可研编制 · 财务测算 · 投资管理</p>
+          </div>
+        </header>
+        <div class="portal-login__access">
+          <div class="portal-login__card">
+            <h2 id="auTitle" tabindex="-1" autofocus>账号登录</h2>
+            <p id="auCaption" class="portal-login__caption">登录后进入可研报告工坊。</p>
+            <div class="portal-login__modes" role="group" aria-label="账号操作">
+              <button type="button" class="at-btn active" data-m="login" aria-pressed="true">登录</button>
+              <button type="button" class="at-btn" data-m="register" aria-pressed="false">注册</button>
+            </div>
+            <p id="auMessage" class="portal-login__message" role="status" hidden></p>
+            <form class="portal-login__form" method="post">
+              <div class="portal-login__field">
+                <label for="auName">用户名</label>
+                <input id="auName" name="username" type="text" placeholder="2-20位中英文/数字" autocomplete="username" spellcheck="false">
+              </div>
+              <div class="portal-login__field">
+                <label for="auPass">密码</label>
+                <div class="portal-login__password">
+                  <input id="auPass" name="password" type="password" placeholder="至少6位" autocomplete="current-password">
+                  <button id="auTogglePass" type="button" aria-controls="auPass" aria-label="显示密码">显示</button>
+                </div>
+              </div>
+              <div id="auInviteWrap" class="portal-login__field" hidden>
+                <label for="auInvite">注册邀请码</label>
+                <input id="auInvite" type="text" placeholder="向管理员索取" autocomplete="off">
+              </div>
+              <button class="portal-login__submit" id="auSubmit" type="submit"><span id="auSubmitLabel">登录</span><span class="portal-login__arrow" aria-hidden="true">→</span></button>
+              <p id="auErr" class="portal-login__message portal-login__error" role="alert" hidden></p>
+            </form>
+          </div>
+        </div>
+      </div>
+    </dialog>`);
+  const gate = document.getElementById("gate");
+  const message = document.getElementById("auMessage");
+  if(msg){ message.textContent = msg; message.hidden = false; }
+
+  const name = document.getElementById("auName");
+  const password = document.getElementById("auPass");
+  const toggle = document.getElementById("auTogglePass");
+  const invite = document.getElementById("auInvite");
+  const submitButton = document.getElementById("auSubmit");
+  const submitLabel = document.getElementById("auSubmitLabel");
+  const error = document.getElementById("auErr");
+  const modes = gate.querySelectorAll(".at-btn");
   let mode = "login";
-  document.querySelectorAll(".at-btn").forEach(b=>{
-    b.onclick = ()=>{
-      mode = b.dataset.m;
-      document.querySelectorAll(".at-btn").forEach(x=>x.classList.toggle("active", x===b));
-      const invite=document.getElementById("auInviteWrap");invite.classList.toggle("shown",mode==="register");invite.setAttribute("aria-hidden",mode==="register"?"false":"true");
-      document.getElementById("auSubmit").textContent = mode==="register"? "注 册":"登 录";
+
+  const setPasswordVisible = visible => {
+    password.type = visible ? "text" : "password";
+    toggle.textContent = visible ? "隐藏" : "显示";
+    toggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+  };
+  toggle.onclick = () => setPasswordVisible(password.type === "password");
+
+  modes.forEach(button => {
+    button.onclick = () => {
+      if(submitButton.disabled || button.dataset.m === mode) return;
+      mode = button.dataset.m;
+      const registering = mode === "register";
+      modes.forEach(item => {
+        item.classList.toggle("active", item === button);
+        item.setAttribute("aria-pressed", String(item === button));
+      });
+      document.getElementById("auTitle").textContent = registering ? "注册账号" : "账号登录";
+      document.getElementById("auCaption").textContent = registering ? "使用管理员提供的邀请码注册。" : "登录后进入可研报告工坊。";
+      document.getElementById("auInviteWrap").hidden = !registering;
+      password.autocomplete = registering ? "new-password" : "current-password";
+      setPasswordVisible(false);
+      submitLabel.textContent = registering ? "注册" : "登录";
+      error.hidden = true;
     };
   });
-  const submit = async ()=>{
-    const btn = document.getElementById("auSubmit");
-    const errEl = document.getElementById("auErr");
-    btn.disabled = true; btn.textContent = "请稍候…"; errEl.style.display="none";
+
+  gate.querySelector("form").onsubmit = async event => {
+    event.preventDefault();
+    if(submitButton.disabled) return;
+    submitButton.disabled = true;
+    submitLabel.textContent = "请稍候…";
+    error.hidden = true;
     try{
       const resp = await fetch("/api/auth", {method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({action:mode,
-          username: document.getElementById("auName").value.trim(),
-          password: document.getElementById("auPass").value,
-          invite: mode==="register"? document.getElementById("auInvite").value.trim() : undefined })});
+          username: name.value.trim(),
+          password: password.value,
+          invite: mode==="register"? invite.value.trim() : undefined })});
       const data = await resp.json();
       if(data.ok){
         const reopenProjects=!!document.getElementById("projPanel");
         setAuth(data.token, data.username);
-        const userLabel=document.querySelector("#userBar .ub-user");if(userLabel)userLabel.textContent=data.username;
-        document.getElementById("gate").remove();
+        const userLabel=document.querySelector("#userBar .ub-user");if(userLabel)userLabel.title=userLabel.textContent=data.username;
+        gate.remove();
         await startApp({skipProjectPanel:reopenProjects});
         if(reopenProjects&&getToken())openProjectsPanel();
+        return;
       }
-      else{ errEl.textContent = data.error||"操作失败"; errEl.style.display="block"; btn.disabled=false; btn.textContent = mode==="register"?"注 册":"登 录"; }
-    }catch(e){ errEl.textContent="网络错误，请重试"; errEl.style.display="block"; btn.disabled=false; btn.textContent = mode==="register"?"注 册":"登 录"; }
+      error.textContent = data.error || "操作失败";
+    }catch(e){ error.textContent = "网络错误，请重试"; }
+    error.hidden = false;
+    submitButton.disabled = false;
+    submitLabel.textContent = mode === "register" ? "注册" : "登录";
   };
-  document.getElementById("auSubmit").onclick = submit;
-  document.getElementById("auPass").addEventListener("keydown", e=>{ if(e.key==="Enter") submit(); });
+  gate.addEventListener("cancel", event => event.preventDefault());
+  if(typeof gate.showModal === "function") gate.showModal();
+  else gate.setAttribute("open", "");
 }
 function requireLoginAgain(){
   clearAuth();
@@ -211,21 +283,30 @@ function setSaveState(st){
 
 function mountUserBar(){
   if(document.getElementById("userBar")) return;
-  document.querySelector(".sheet-wrap").insertAdjacentHTML("afterbegin",
-    '<div id="userBar" class="user-bar">'
-    +'<span class="ub-user">'+ (getUser()||"") +'</span>'
+  const app=document.querySelector(".app");
+  if(!app)return;
+  app.insertAdjacentHTML("beforebegin",
+    '<header id="userBar" class="user-bar"><img class="site-brand" src="/assets/anju-construction-group.png" alt="安居集团" width="418" height="112">'
+    +'<nav class="ub-modules" aria-label="业务导航"><button type="button" id="ubProjects">投资管理</button><button type="button" id="ubAiReport">AI可研</button><button type="button" id="ubDatabaseCenter">数据库中心</button></nav>'
+    +'<span class="ub-user"></span>'
     +'<span id="saveState" class="ub-save"></span>'
     +'<span class="ub-acts">'
-    +'<button class="ub-btn" id="ubProjects">我的项目</button>'
     +'<button class="ub-btn" id="ubNew">新增可研</button>'
     +'<button class="ub-btn" id="ubLogout">退出</button>'
-    +'</span></div>');
-  document.getElementById("ubLogout").onclick = ()=>{ clearAuth(); location.reload(); };
+    +'<button class="ub-btn" id="ubMapMode" type="button">地图模式</button>'
+    +'</span></header>');
+  document.getElementById("ubLogout").onclick = ()=>{ if(window.DatabaseCenterNavigation?.canLeave()===false)return; clearAuth(); location.reload(); };
   document.getElementById("ubNew").onclick = ()=>{
+    if(window.DatabaseCenterNavigation?.canLeave()===false)return;
     if(!window.ResearchUI){alert('可研入口尚未加载，请刷新后重试。');return;}
     window.ResearchUI.create().catch(e=>alert(e.message));
   };
-  document.getElementById("ubProjects").onclick = openProjectsPanel;
+  const userLabel=document.querySelector('#userBar .ub-user');
+  userLabel.title=userLabel.textContent=getUser() || '';
+  document.getElementById("ubProjects").onclick = () => openProjectsPanel();
+  document.getElementById("ubAiReport").onclick = openAiReportModulePage;
+  document.getElementById("ubDatabaseCenter").onclick = () => window.DatabaseCenterNavigation.open();
+  document.getElementById("ubMapMode").onclick = () => openProjectCityMap();
 }
 async function authPreserveCurrentDraft(){
   if(typeof window!=='undefined'&&window.ResearchUI?.active()){try{return (await window.ResearchUI.flush())===true;}catch(e){return false;}}
@@ -251,9 +332,11 @@ async function newProject(discardDeleted=false){
   currentStep = 0; clearDraft();
   renderTOC(); renderSheet();
 }
-async function openProjectsPanel(){
+async function openProjectsPanel(options={}){
   if(window.ProjectManager)return window.ProjectManager.open({
     userId:getUser()||'',
+    initialProjectId:typeof options?.initialProjectId==='string'?options.initialProjectId:undefined,
+    onReturn:typeof options?.onReturn==='function'?options.onReturn:undefined,
     preserveDraft:authPreserveCurrentDraft,
     headers:authHeaders,onAuthExpired:requireLoginAgain,currentId:()=>currentProjectId,genId:genProjectId,openProject,openAiReport:openAiReportProject,newProject,
     updateCurrentMeta:(meta,updatedAt)=>{currentProjectUpdatedAt=Number(updatedAt)||currentProjectUpdatedAt;projectWorkflow=window.ProjectWorkflow?ProjectWorkflow.ensureState(projectWorkflow):projectWorkflow;projectWorkflow.management=Object.assign(projectWorkflow.management||{},meta||{});saveDraft();}
@@ -338,10 +421,9 @@ async function startApp(options={}){
   renderTOC(); renderSheet();
   const d = await loadDurableDraft();
   if(d && d.ts && !currentProjectId && (d.project&&d.project.name || (d.chapters||[]).some(c=>c.sections.some(s=>s.content)))){
-    document.querySelector(".sheet-wrap").insertAdjacentHTML("beforeend", "");
     const bar = document.getElementById("draftBar");
     if(!bar){
-      document.getElementById("userBar").insertAdjacentHTML("afterend", draftBarHtml(d));
+      document.querySelector(".sheet-wrap").insertAdjacentHTML("afterbegin", draftBarHtml(d));
       document.getElementById("draftRestore").onclick = ()=>{ document.getElementById("draftBar").remove(); restoreDraft(d); };
       document.getElementById("draftDiscard").onclick = ()=>{ clearDraft(); document.getElementById("draftBar").remove(); };
     }

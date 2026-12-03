@@ -194,13 +194,13 @@ function wrDdgHtml(html){
 }
 
 export async function wrSearchProvider(env,provider,query,options={}){
-  const started=Date.now(),limit=Math.max(1,Math.min(Number(options.limit)||10,20));let response,payload;
+  const started=Date.now(),limit=Math.max(1,Math.min(Number(options.limit)||10,20));let response,payload,executionVerified;
   if(provider==="deepseek-web"){
     const apiKey=wrFirstEnv(env,["DEEPSEEK_API_KEY","LLM_API_KEY"]);if(!apiKey)throw new Error("未配置 DEEPSEEK_API_KEY 或 LLM_API_KEY");
     // Preserve explicitly configured compatible gateways; migrate only the official endpoint.
     if(new URL(wrDeepSeekResponsesUrl(env)).hostname==='api.deepseek.com'){
       const rows=await deepseekMessagesSearch(env,query,options);
-      return {provider,latencyMs:Date.now()-started,results:wrNormalizeSearchPayload(rows,provider).slice(0,limit)};
+      return {provider,latencyMs:Date.now()-started,results:wrNormalizeSearchPayload(rows,provider).slice(0,limit),executionVerified:true};
     }
     const model=wrFirstEnv(env,["DEEPSEEK_WEB_SEARCH_MODEL","DEEPSEEK_MODEL","LLM_MODEL"])||"deepseek-v4-flash";
     const outputBudget=Math.max(500,Math.min(options.domain==='rental'?4000:1000,Number(options.maxOutputTokens)||900));
@@ -214,7 +214,7 @@ export async function wrSearchProvider(env,provider,query,options={}){
     const hasCitations=(payload?.output||[]).some(x=>(x.content||[]).some(c=>(c.annotations||[]).some(a=>a.url||a.url_citation?.url)));
     if(!hasSearch&&!hasCitations)throw new Error('搜索服务未执行联网工具，不能将普通模型回答作为网页证据');
     const results=wrNormalizeDeepSeekSearchResponse(payload,provider).slice(0,limit);
-    return {provider,latencyMs:Date.now()-started,results:wrNormalizeSearchPayload(results,provider)};
+    return {provider,latencyMs:Date.now()-started,results:wrNormalizeSearchPayload(results,provider),executionVerified:hasSearch};
   }else if(provider==="custom"){
     const url=env.WEB_SEARCH_API_URL;if(!url)throw new Error("未配置 WEB_SEARCH_API_URL");
     response=await wrFetchWithTimeout(url,{method:"POST",headers:{"content-type":"application/json",...(env.WEB_SEARCH_API_KEY?{"authorization":"Bearer "+env.WEB_SEARCH_API_KEY}: {})},body:JSON.stringify({query,q:query,limit,count:limit})},Number(env.WEB_SEARCH_TIMEOUT_MS)||12000);
@@ -230,18 +230,38 @@ export async function wrSearchProvider(env,provider,query,options={}){
     response=await wrFetchWithTimeout(url,{method:"POST",headers:{"content-type":"application/json",...(key?{"authorization":"Bearer "+key}: {})},body:JSON.stringify({action:"search",query,limit,domain:"affordable_housing"})},18000);payload=await response.json();
   }else if(provider==="bing"){
     response=await wrFetchWithTimeout("https://www.bing.com/search?format=rss&q="+encodeURIComponent(query),{headers:{"accept":"application/rss+xml,application/xml,text/xml"}},12000);
-    payload=wrNormalizeBingRss(await response.text()).slice(0,limit);
+    const rss=await response.text();
+    payload=wrNormalizeBingRss(rss).slice(0,limit);
+    executionVerified=/<rss[\s>]/i.test(rss)&&/<channel[\s>]/i.test(rss)
+      &&(payload.length>0||!/<item[\s>]/i.test(rss));
   }else if(provider==="duckduckgo"){
-    response=await wrFetchWithTimeout("https://html.duckduckgo.com/html/?q="+encodeURIComponent(query),{headers:{"accept":"text/html","user-agent":"Mozilla/5.0 compatible ResearchBot/1.0"}},12000);payload=wrDdgHtml(await response.text());
+    response=await wrFetchWithTimeout("https://html.duckduckgo.com/html/?q="+encodeURIComponent(query),{headers:{"accept":"text/html","user-agent":"Mozilla/5.0 compatible ResearchBot/1.0"}},12000);
+    const html=await response.text();
+    payload=wrDdgHtml(html);
+    executionVerified=payload.length>0||(/class=["'][^"']*no-results/i.test(html)&&!/anomaly-modal|captcha/i.test(html));
   }else throw new Error("未知检索 Provider");
   if(!response.ok)throw new Error("HTTP "+response.status);
-  return {provider,latencyMs:Date.now()-started,results:wrNormalizeSearchPayload(payload,provider)};
+  const results=wrNormalizeSearchPayload(payload,provider);
+  const responseRows=[payload,payload?.results,payload?.web?.results,payload?.data?.results,payload?.data,payload?.items].find(Array.isArray);
+  const responseStatus=String(payload?.status||'').toLowerCase();
+  executionVerified??=Boolean(responseRows&&!payload?.error&&payload?.success!==false&&payload?.ok!==false
+    &&!['failed','error','incomplete','pending','queued','running','in_progress','cancelled'].includes(responseStatus)
+    &&(responseRows.length===0||results.length>0));
+  return {provider,latencyMs:Date.now()-started,results,executionVerified};
 }
 
 export async function wrSearch(env,query,options={}){
   const catalog=wrProviderCatalog(env),wanted=options.providers?.length?options.providers:catalog.filter(x=>x.configured).map(x=>x.id),errors=[];
   for(const provider of wanted){
-    try{const out=await wrSearchProvider(env,provider,query,options);if(out.results.length)return {...out,errors};errors.push({provider,error:"未返回结果"});}
+    try{
+      const out=await wrSearchProvider(env,provider,query,options);
+      if(options.requireExecutionReceipt){
+        if(!out.executionVerified)throw new Error("检索服务未返回可核验的执行结果");
+        return {...out,errors};
+      }
+      if(out.results.length)return {...out,errors};
+      errors.push({provider,error:"未返回结果"});
+    }
     catch(e){errors.push({provider,error:wrSearchError(e)});}
   }
   return {provider:"",latencyMs:0,results:[],errors};
@@ -250,7 +270,8 @@ export async function wrSearch(env,query,options={}){
 export async function wrFetchDocument(env,value,options={}){
   let current=wrAssertPublicUrl(value),response;const started=Date.now(),maxRedirects=4;
   for(let i=0;i<=maxRedirects;i++){
-    response=await wrFetchWithTimeout(current.toString(),{redirect:"manual",headers:{"accept":"text/html,application/xhtml+xml,application/pdf,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document","user-agent":"AI-StudyReport-Research/1.0"}},Number(env.WEB_FETCH_TIMEOUT_MS)||15000);
+    if(options.allowUrl&&!options.allowUrl(current.toString()))throw new Error("原文不在指标来源范围内");
+    response=await wrFetchWithTimeout(current.toString(),{redirect:"manual",headers:{"accept":"text/html,application/xhtml+xml,application/pdf,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document","user-agent":"AI-StudyReport-Research/1.0"}},options.timeoutMs||Number(env.WEB_FETCH_TIMEOUT_MS)||15000);
     if(response.status>=300&&response.status<400&&response.headers.get("location")){current=wrAssertPublicUrl(new URL(response.headers.get("location"),current).toString());continue;}break;
   }
   if(!response||!response.ok)throw new Error("网页获取失败：HTTP "+(response?.status||0));
@@ -259,6 +280,7 @@ export async function wrFetchDocument(env,value,options={}){
   if(type.includes("text/")||type.includes("html")||type.includes("json")||type.includes("xml")){
     const raw=(await response.text()).slice(0,max);title=wrStripHtml((raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i)||[])[1]||"");text=type.includes("html")||type.includes("xml")?wrStripHtml(raw):wrText(raw,20000);
   }else{
+    if(options.textOnly)throw new Error("指标原文未返回可读取的网页文本");
     const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength>max)throw new Error("文件超过联网取证大小上限");
     if(env.AI?.toMarkdown){const result=await env.AI.toMarkdown([{name:current.pathname.split("/").pop()||"document",blob:new Blob([bytes],{type:type||"application/octet-stream"})}]);const first=Array.isArray(result)?result[0]:result;text=wrText(first?.data,30000);extractStatus=text?"markdown":"empty";}
     else{extractStatus="binary_needs_local_parser";let binary="";const step=0x8000;for(let i=0;i<bytes.length;i+=step)binary+=String.fromCharCode(...bytes.subarray(i,i+step));dataBase64=btoa(binary);}

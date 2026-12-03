@@ -8,8 +8,9 @@ export async function ensureProjectMemberships(env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS project_memberships (project_id TEXT NOT NULL,user_id INTEGER NOT NULL,role TEXT NOT NULL DEFAULT 'VIEWER',status TEXT NOT NULL DEFAULT 'active',created_at BIGINT NOT NULL,updated_at BIGINT NOT NULL,PRIMARY KEY(project_id,user_id))").run();
 }
 
-export async function resolveProjectAccess(env,userId,projectId) {
-  const row=await env.DB.prepare('SELECT id,name,data,updated_at,user_id FROM projects WHERE id=?').bind(projectId).first();
+export async function resolveProjectAccess(env,userId,projectId,{includeData=true}={}) {
+  const columns=includeData?'id,name,data,updated_at,user_id':'id,updated_at,user_id';
+  const row=await env.DB.prepare('SELECT '+columns+' FROM projects WHERE id=?').bind(projectId).first();
   if(!row)return null;
   if(Number(row.user_id)===Number(userId))return {row,role:'OWNER',ownerUserId:Number(row.user_id),permissions:projectRolePermissions('OWNER')};
   await ensureProjectMemberships(env);

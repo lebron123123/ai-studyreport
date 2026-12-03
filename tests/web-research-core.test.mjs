@@ -7,6 +7,34 @@ test('搜索截断和未执行工具不冒充空结果，备用通道独立返�
  globalThis.fetch=async url=>{calls.push(String(url));return new Response(String(url).includes('bing.com')?'<rss><channel><item><title>政府统计 &amp; 公报</title><link>https://www.sz.gov.cn/stat</link><description>原始发布</description></item></channel></rss>':JSON.stringify(mode==='incomplete'?{status:'incomplete',incomplete_details:{reason:'max_output_tokens'},output:[]}:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'猜测网址 https://example.com/fake'}]}]}),{status:200});};
  try{const env={DEEPSEEK_API_KEY:'fixture',DEEPSEEK_API_URL:'https://example.com/v1'};await assert.rejects(wrSearchProvider(env,'deepseek-web','统计'),/未完成/);mode='no_tool';await assert.rejects(wrSearchProvider(env,'deepseek-web','统计'),/未执行联网工具/);const result=await wrSearch(env,'统计',{providers:['deepseek-web','bing']});assert.equal(result.provider,'bing');assert.equal(result.results.length,1);assert.equal(result.results[0].url,'https://www.sz.gov.cn/stat');assert.match(result.errors[0].error,/未执行联网工具/);assert.equal(wrNormalizeBingRss('<html>验证码</html>').length,0);assert.ok(calls.some(x=>x.includes('format=rss')));assert.match(wrSearchError(new TypeError('fetch failed',{cause:{code:'EACCES'}})),/EACCES/);}finally{globalThis.fetch=original;}
 });
+
+test('指标固定查询区分真实空结果、伪空结果和失败，每种情况只发出一次请求',async()=>{
+  const original=globalThis.fetch;
+  const candidate={title:'统计公报',url:'https://www.sz.gov.cn/stat'};
+  const query='深圳市 2025年 GDP';
+  const calls=[];
+  let payload;
+  globalThis.fetch=async(url,options)=>{
+    calls.push({url:String(url),query:JSON.parse(options.body).query});
+    if(payload===null)throw new Error('测试连接中断');
+    return new Response(JSON.stringify(payload),{status:200});
+  };
+  try{
+    for(const [response,verified,count] of [
+      [{results:[candidate]},true,1],[{results:[]},true,0],[{results:[],error:'测试失败'},false,0],
+      [{status:'pending',results:[]},false,0],[{},false,0],[null,false,0]
+    ]){
+      payload=response;
+      const before=calls.length;
+      const out=await wrSearch({WEB_SEARCH_API_URL:'https://fixture.example/search'},query,
+        {providers:['custom'],requireExecutionReceipt:true});
+      assert.equal(Boolean(out.executionVerified),verified);
+      assert.equal(out.results.length,count);
+      assert.equal(out.errors.length,verified?0:1);
+      assert.deepEqual(calls.slice(before),[{url:'https://fixture.example/search',query}]);
+    }
+  }finally{globalThis.fetch=original;}
+});
 import { buildHousingSearchPlan, wrAssertPublicUrl, wrProviderCatalog, wrNormalizeSearchPayload, wrNormalizeDeepSeekSearchResponse, wrDeepSeekResponsesUrl, wrDeduplicate, wrCrossVerify, wrAuthority } from "../functions/api/_web-research-core.js";
 
 test("保障房垂直查询规划覆盖政策、统计、市场、规划和小节",()=>{

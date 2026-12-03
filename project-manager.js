@@ -5,7 +5,7 @@
   const PM_TYPE={rent:"出租类",sale:"出售类",gaibao:"中资产（非居改保/商业改造等）","保障性租赁住房":"出租类","配售型保障性住房":"出售类"};
   const PM_ROLE={OWNER:"项目负责人",EDITOR:"编辑成员",VIEWER:"查看成员"};
   const esc=value=>String(value==null?"":value).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-  const when=value=>{const d=new Date(Number(value)||value);return Number.isNaN(d.getTime())?"—":d.toLocaleDateString("zh-CN")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");};
+  const when=value=>{const d=new Date(Number(value)||value);return value==null||value===""||Number.isNaN(d.getTime())?"—":d.toLocaleDateString("zh-CN")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");};
   function displayType(value){return PM_TYPE[value]||value||"类型待确认";}
   function health(p){
     const issues=[];
@@ -15,19 +15,57 @@
     if(!p.materials)issues.push("尚无项目资料");
     return issues.slice(0,3);
   }
-  function matches(p,q){q=String(q||"").trim().toLowerCase();if(!q)return true;return [p.name,p.location,p.owner,p.type,p.stage].concat(p.tags||[]).join(" ").toLowerCase().includes(q);}
+  function matches(p,q){q=String(q||"").trim().toLowerCase();if(!q)return true;return [p.name,p.location,p.owner,p.type,displayType(p.type),p.stage,p.district,p.street].concat(p.tags||[]).join(" ").toLowerCase().includes(q);}
+  const libraryPageSize=20;
+  function libraryPage(rows,requested){
+    const total=rows.length, pages=Math.max(1,Math.ceil(total/libraryPageSize));
+    const current=Math.max(1,Math.min(pages,Number.isSafeInteger(requested)?requested:1));
+    return {rows:rows.slice((current-1)*libraryPageSize,current*libraryPageSize),total,pages,current};
+  }
+  function formalRows(projects,query,sort,tab,filters){
+    const rows=projects.filter(p=>matches(p,query)&&(!tab||(tab==='archived')===!!p.archived)
+      &&(!filters.source||filters.source==='all'||(filters.source==='ledger')===!!p.portfolio)
+      &&(!filters.type||displayType(p.type)===filters.type)&&(!filters.stage||(p.stage||'阶段待确认')===filters.stage)
+      &&(!filters.district||p.district===filters.district)&&(!filters.street||p.street===filters.street));
+    return rows.sort(sort==='name'?(a,b)=>String(a.name).localeCompare(String(b.name),'zh-CN'):
+      sort==='progress'?(a,b)=>(Number(b.progress)||0)-(Number(a.progress)||0):(a,b)=>(Number(b.updated_at)||0)-(Number(a.updated_at)||0));
+  }
+  function ledgerArea(portfolio,splitFields){
+    const values={district:new Set(),street:new Set()};
+    for(const record of portfolio.records||[]){
+      for(const field of splitFields(record.fields)[0]){
+        const label=field.label.trim(),value=String(field.value??'').trim();
+        if(!value||['—','-','待核实','待确认','待补'].includes(value))continue;
+        if(['行政区','所在区','所属区','所属行政区','所在行政区'].includes(label))values.district.add(value);
+        if(['街道','所属街道','所在街道'].includes(label))values.street.add(value);
+      }
+    }
+    return Object.fromEntries(Object.entries(values).filter(([,set])=>set.size===1).map(([key,set])=>[key,[...set][0]]));
+  }
   function researchRows(projects,studies,query,sort){
-    const rows=projects.filter(p=>p.sections||p.calcVersions||p.reportVersions).map(p=>({id:p.id,title:p.name,kind:'legacy',scope:'项目历史可研',projectName:p.name,updatedAt:p.updated_at,abandoned:!!p.legacyResearchAbandoned,canManage:!!p.permissions?.manage,status:p.legacyResearchAbandoned?'已废止':'进行中'}));
-    for(const s of studies){const id=s.researchId||s.id,projectId=s.formalProjectId||s.formal_project_id;rows.push({id,title:s.title,kind:'research',scope:s.visibility==='shared'?'共享研究':'私人研究',projectName:projects.find(p=>p.id===projectId)?.name||(projectId?'关联项目':'未关联正式项目'),updatedAt:s.updatedAt||s.updated_at||s.created_at,abandoned:s.status==='abandoned',canManage:['owner','editor','manager'].includes(String(s.role||'').toLowerCase()),status:s.status==='abandoned'?'已废止':'进行中'});}
+    const rows=projects.filter(p=>p.sections||p.calcVersions||p.reportVersions).map(p=>({id:p.id,title:p.name,kind:'legacy',scope:'项目历史可研',projectName:p.name,updatedAt:p.updated_at,timeKind:'项目更新',abandoned:!!p.legacyResearchAbandoned,canManage:!!p.permissions?.manage,status:p.legacyResearchAbandoned?'已废止':'进行中'}));
+    for(const s of studies){const id=s.researchId||s.id,projectId=s.formalProjectId||s.formal_project_id;rows.push({id,title:s.title,kind:'research',scope:s.visibility==='shared'?'共享研究':'私人研究',projectName:projects.find(p=>p.id===projectId)?.name||(projectId?'关联项目':'未关联正式项目'),updatedAt:s.updatedAt||s.updated_at||s.created_at,timeKind:s.updatedAt||s.updated_at?'更新':'创建',abandoned:s.status==='abandoned',canManage:['owner','editor','manager'].includes(String(s.role||'').toLowerCase()),status:s.status==='abandoned'?'已废止':'进行中'});}
     const q=String(query||'').trim().toLowerCase();return rows.filter(r=>!q||[r.title,r.projectName,r.scope].join(' ').toLowerCase().includes(q)).sort(sort==='name'?(a,b)=>String(a.title).localeCompare(String(b.title),'zh-CN'):(a,b)=>(Number(b.updatedAt)||0)-(Number(a.updatedAt)||0));
   }
-  function libraryTables(projects,studies,query,sort,errors={},loading=false,tab=null,filters={}){
-    const table=(title,description,heads,body,create)=>'<section class="pm-library-section"><header><div class="pm-section-actions"><h2>'+title+'</h2><button class="btn" data-pm-create="'+create+'">＋ 新建'+(create==='project'?'项目':'可研')+'</button></div><p>'+description+'</p></header><div class="pm-table-scroll"><table><thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div></section>';
+  function libraryTables(projects,studies,query,sort,errors={},loading=false,tab=null,filters={},pages={}){
+    function table(title,heads,body,kind,page,incomplete){
+      const pageButton=(n,label,disabled)=>'<button type="button" data-pm-page="'+n+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
+      const pager=incomplete?'':'<div class="pm-pager" aria-label="'+title+'分页"><span role="status">共 '+page.total+' 条 · 第 '+page.current+' / '+page.pages+' 页</span>'+pageButton(page.current-1,'上一页',page.current<=1)+pageButton(page.current+1,'下一页',page.current>=page.pages)+'</div>';
+      return '<section class="pm-library-section" data-pm-total="'+page.total+'"><header class="pm-section-actions"><h2>'+title+'</h2><button class="btn" data-pm-create="'+kind+'">＋ 新建'+(kind==='project'?'项目':'可研')+'</button></header><div class="pm-table-scroll"><table><thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'+pager+'</section>';
+    }
     const empty=(text,n)=>'<tr><td colspan="'+n+'" class="pm-table-empty">'+text+'</td></tr>';
-    const formal=projects.filter(p=>matches(p,query)&&(!tab||(tab==='archived')===!!p.archived)&&(!filters.source||filters.source==='all'||(filters.source==='ledger')===!!p.portfolio)&&(!filters.type||displayType(p.type)===filters.type)&&(!filters.stage||(p.stage||'阶段待确认')===filters.stage)).sort(sort==='name'?(a,b)=>String(a.name).localeCompare(String(b.name),'zh-CN'):sort==='progress'?(a,b)=>b.progress-a.progress:(a,b)=>b.updated_at-a.updated_at);
-    const first=errors.projects?empty(esc(errors.projects)+' <button data-pm-reload>重试</button>',5):formal.map(p=>'<tr><td><b>'+esc(p.name||'未命名项目')+'</b><small'+(p.portfolio?.locationStatus==='pending'?' style="color:#b42318"':'')+'>'+esc(p.location||'地址待核实 · 暂不落点')+'</small>'+(p.portfolio?'<small>'+esc(({potential:'潜力项目',progress:'在推进中',completed:'已完成（租 / 售等）'})[p.portfolio.category])+'</small>':'')+'</td><td>'+esc(displayType(p.type))+'</td><td>'+esc(p.stage||'阶段待确认')+'</td><td>'+esc(when(p.updated_at))+'</td><td><div class="pm-row-actions"><button class="ub-btn" data-pm-select="'+esc(p.id)+'">打开项目</button>'+(p.portfolio?'<button class="ub-btn" data-portfolio-info="'+esc(p.id)+'">原始台账</button>':'')+projectActions(p)+'</div></td></tr>').join('')||empty('暂无匹配项目',5);
-    const research=researchRows(projects,studies,query,sort).filter(r=>!tab||(tab==='archived')===r.abandoned),second=research.map(r=>'<tr><td><b>'+esc(r.title||'未命名可研')+'</b></td><td>'+esc(r.scope)+'</td><td>'+esc(r.projectName)+'</td><td>'+esc(r.status)+'</td><td>'+esc(when(r.updatedAt))+'</td><td><div class="pm-row-actions"><button class="ub-btn" data-pm-'+(r.kind==='legacy'?'legacy':'research')+'="'+esc(r.id)+'">打开可研</button>'+(r.canManage?(r.abandoned?researchAction(r,'restore','恢复可研'):researchAction(r,'restart','本项目重新开始')+researchAction(r,'abandon','废止可研')):'')+'</div></td></tr>').join('');
-    return table('正式项目','项目管理记录；列入此表不代表已通过投资审批。废止按管理归档处理，保留原件与历史，不自动撤销审批。',['项目 / 区域','类型','工作阶段','更新时间','操作'],first,'project')+table('AI可研','可研废止与正式项目独立，历史保留，可在“已归档 / 已废止”中恢复。',['研究 / 报告','类别','关联项目','状态','更新时间','操作'],second+(loading?empty('正在读取研究…',6):errors.research?empty(esc(errors.research)+' <button data-pm-research-reload>重试研究列表</button>',6):!second?empty('暂无匹配可研，可点击“新建可研”开始。',6):''),'research');
+    const link=(key,id,title)=>'<button type="button" class="pm-record-link" data-pm-'+key+'="'+esc(id)+'">'+esc(title)+'</button>';
+    const formal=libraryPage(formalRows(projects,query,sort,tab,filters),pages.project);
+    const first=errors.projects?empty(esc(errors.projects)+' <button data-pm-reload>重试</button>',6):pages.projectsLoading?empty('正在读取项目索引…',6):formal.rows.map(p=>{
+      const category=({potential:'潜力项目',progress:'在推进中',completed:'已完成（租 / 售等）'})[p.portfolio?.category];
+      const actions=(p.portfolio?'<button class="ub-btn" data-portfolio-info="'+esc(p.id)+'">原始台账</button>':'')+projectActions(p);
+      return '<tr><td>'+link('select',p.id,p.name||'未命名项目')+(p.location?'<small>'+esc(p.location)+'</small>':'')+
+        (category?'<small>'+category+'</small>':'')+'</td><td>'+esc(p.district||'待补')+' / '+esc(p.street||'待补')+'</td><td>'+esc(displayType(p.type))+
+        '</td><td>'+esc(p.stage||'阶段待确认')+'</td><td>'+esc(when(p.updated_at))+'</td><td><div class="pm-row-actions">'+(actions||'—')+'</div></td></tr>';
+    }).join('')||empty('暂无匹配项目',6);
+    const research=libraryPage(researchRows(projects,studies,query,sort).filter(r=>!tab||(tab==='archived')===r.abandoned),pages.research);
+    const second=research.rows.map(r=>'<tr><td>'+link(r.kind==='legacy'?'legacy':'research',r.id,r.title||'未命名可研')+'</td><td>'+esc(r.scope)+'</td><td>'+esc(r.projectName)+'</td><td>'+esc(r.status)+'</td><td>'+esc(when(r.updatedAt))+(r.updatedAt?'<small>'+r.timeKind+'</small>':'')+'</td><td><div class="pm-row-actions">'+(r.canManage?(r.abandoned?researchAction(r,'restore','恢复可研'):researchAction(r,'restart','本项目重新开始')+researchAction(r,'abandon','废止可研')):'—')+'</div></td></tr>').join('');
+    return table('正式项目',['项目名称','区 / 街道','类型','工作阶段','更新时间','操作'],first,'project',formal,errors.projects||pages.projectsLoading)+table('AI可研',['研究 / 报告名称','类别','关联项目','状态','记录时间','操作'],second+(loading?empty('正在读取研究…',6):errors.research?empty(esc(errors.research)+' <button data-pm-research-reload>重试研究列表</button>',6):!second?empty('暂无匹配可研，可点击“新建可研”开始。',6):''),'research',research,loading||errors.research);
   }
   function researchAction(row,action,label){return '<button class="ub-btn '+(action==='abandon'?'danger-lite':'')+'" data-pm-study-action="'+action+'" data-kind="'+row.kind+'" data-id="'+esc(row.id)+'">'+label+'</button>';}
   function projectActions(p){return (p.permissions?.manage?'<button class="ub-btn" data-pm-archive="'+esc(p.id)+'" data-value="'+(p.archived?'0':'1')+'">'+(p.archived?'恢复项目':'废止 / 归档')+'</button>':'')+(p.permissions?.delete?'<button class="ub-btn danger-lite" data-pm-purge="'+esc(p.id)+'">删除项目</button>':'');}
@@ -117,16 +155,40 @@ if(view==='actions'){if(!ops||opsError)return head+opsHtml(ops,opsError,'summary
       +'<div class="pm-detail-actions"><button class="btn" data-pm-open="'+esc(p.id)+'">'+(current?'返回当前项目':'打开并继续')+'</button><button class="btn ghost" data-pm-copy="'+esc(p.id)+'">复制项目</button>'
       +(p.archived?'<button class="btn ghost" data-pm-archive="'+esc(p.id)+'" data-value="0">恢复项目</button><button class="btn danger-lite" data-pm-purge="'+esc(p.id)+'">彻底删除</button>':'<button class="btn ghost" data-pm-archive="'+esc(p.id)+'" data-value="1">归档项目</button><button class="btn ghost danger-lite" data-pm-purge="'+esc(p.id)+'">删除项目</button>')+'</div>';
   }
+  const libraryPositions=new Map();
   let activeCleanup=null;
   async function open(options){
-    options=options||{};if(activeCleanup)activeCleanup();document.getElementById("projPanel")?.remove();const initialRoute=root.ProjectWorkspaceUI&&root.ProjectWorkspaceUI.parseRoute(location.hash),returnHash=initialRoute?"":location.hash;
-    document.body.insertAdjacentHTML("beforeend",'<div id="projPanel" class="proj-overlay"><section class="proj-panel pm-shell"><header class="pm-head"><div class="pm-head-brand"><span>深圳 · 投资管理系统</span><b>投资全周期项目工作台</b><small>项目发现、测算、可研、审查、决策与投后管理统一入口</small></div><nav class="pm-head-nav" aria-label="项目主导航"><button class="active" type="button" data-pm-head-view="library">项目库</button><button type="button" data-pm-head-view="data">数据中心</button><button type="button" data-pm-head-view="decisions">决策中心</button><button type="button" data-pm-head-view="versions">成果档案</button></nav><button class="pp-close" id="ppClose" aria-label="返回主工作台" title="返回主工作台">×</button></header><div class="pm-toolbar"><label>⌕<input id="pmSearch" placeholder="搜索项目名称、区域、负责人或标签"></label><select id="pmSort"><option value="updated">按最近更新</option><option value="name">按项目名称</option><option value="progress">按完成进度</option></select><button class="pm-tab active" data-pm-tab="active">进行中</button><button class="pm-tab" data-pm-tab="archived">已归档</button><button class="btn" id="pmNew">＋ 新建项目</button></div><main class="pm-main"><aside id="pmSidebar"></aside><section class="pm-page-content"><div id="pmList"><div class="pm-loading">正在读取项目索引…</div></div><article id="pmDetail"></article></section></main></section></div>');
+    options=options||{};if(activeCleanup)activeCleanup();document.getElementById("projPanel")?.remove();
+    const fromRoute=root.ProjectWorkspaceUI?.parseRoute(location.hash);
+    const requestedId=typeof options.initialProjectId==='string'?options.initialProjectId.trim():'';
+    const initialRoute=requestedId?{projectId:requestedId,view:'overview'}:fromRoute;
+    const returnHash=fromRoute?'':location.hash,returnState=history.state;
+    const onReturn=typeof options.onReturn==='function'?options.onReturn:null;
+    document.body.insertAdjacentHTML("beforeend",'<div id="projPanel" class="proj-overlay"><section class="proj-panel pm-shell" aria-label="投资全周期项目工作台"><header class="pm-head"><img class="site-brand" src="/assets/anju-construction-group.png" alt="安居集团" width="418" height="112"><nav class="pm-site-nav" aria-label="全站导航"><button type="button" aria-current="page" data-pm-module="invest">投资管理</button><button type="button" data-pm-module="ai">AI可研</button><button type="button" data-pm-module="database">数据库中心</button></nav><button type="button" class="pm-map-mode" data-pm-module="map">地图模式</button><button class="pp-close" id="ppClose" aria-label="返回主工作台" title="返回主工作台">×</button></header><nav class="pm-head-nav" aria-label="项目导航"><button class="active" type="button" data-pm-head-view="library">项目库</button><button type="button" data-pm-head-view="data">数据中心</button><button type="button" data-pm-head-view="decisions">决策中心</button><button type="button" data-pm-head-view="versions">成果档案</button></nav><div class="pm-toolbar"><label>⌕<input id="pmSearch" placeholder="搜索项目名称、区域、负责人或标签"></label><select id="pmSort"><option value="updated">按最近更新</option><option value="name">按项目名称</option><option value="progress">按完成进度</option></select><button class="pm-tab active" data-pm-tab="active">进行中</button><button class="pm-tab" data-pm-tab="archived">已归档</button><button class="btn" id="pmNew">＋ 新建项目</button></div><main class="pm-main"><aside id="pmSidebar"></aside><section class="pm-page-content"><div id="pmList"><div class="pm-loading">正在读取项目索引…</div></div><article id="pmDetail"></article></section></main></section></div>');
     const overlay=document.getElementById("projPanel"),listEl=document.getElementById("pmList"),detailEl=document.getElementById("pmDetail");
-    let studies=[],researchLoading=false,researchOffset=null,researchTicket=0,libraryErrors={},libraryKind='project';
-    let libraryFilters={source:'all',type:'',stage:''};
+    let studies=[],researchLoading=false,researchTicket=0,projectsLoading=true,libraryErrors={},libraryKind='project';
+    let pages={project:1,research:1};
+    const defaultFilters=()=>({source:'all',type:'',stage:'',district:'',street:''});
+    let libraryFilters=defaultFilters();
     let projects=[],selected=initialRoute&&initialRoute.projectId||null,view=initialRoute&&initialRoute.view||"library",viewStageKey=initialRoute?.viewStageKey||null,tab="active",query="",sort="updated",brainCache={},brainErrors={},brainLoading=new Set(),opsCache={},opsErrors={},opsLoading=new Set(),intelligenceCache={},intelligenceErrors={},intelligenceLoading=new Set(),workspaceCache={},workspaceErrors={},workspaceLoading=new Set();
     const ui=root.ProjectWorkspaceUI,guard=navigationGuard(),pageContent=overlay.querySelector('.pm-page-content'),userId=typeof options.userId==="function"?options.userId():options.userId,draftNamespace=userId?String(userId):"session-"+Date.now()+Math.random();
     let renderedKey=null,navigationError="",scrollPositions=new Map(),stageFeedback=new Map(),lifecycleMount=null,sectionMount=null,routeContext=initialRoute?.context||null;
+    const savedPosition=userId&&(history.state?.pmLibrary?.user===draftNamespace?history.state.pmLibrary:libraryPositions.get(draftNamespace));
+    if(savedPosition){
+      ({tab,query,sort,libraryKind}=savedPosition);
+      pages={...pages,...savedPosition.pages};libraryFilters={...libraryFilters,...savedPosition.filters};
+      scrollPositions.set(draftNamespace+':library',savedPosition.scroll||0);
+    }
+    function position(){
+      return {user:draftNamespace,tab,query,sort,libraryKind,pages:{...pages},filters:{...libraryFilters},scroll:scrollPositions.get(draftNamespace+':library')||0};
+    }
+    function rememberLibrary(){
+      if(!userId)return;
+      if(view==='library')scrollPositions.set(screenKey(),pageContent.scrollTop);
+      const snapshot=position();libraryPositions.set(draftNamespace,snapshot);
+      if(location.hash==='#investment/projects')history.replaceState({...history.state,pmLibrary:snapshot},'');
+    }
+    function resetPages(){pages={project:1,research:1};}
     function disposeSection(){const c=sectionMount?.controller;if(c?.dispose)c.dispose();else c?.destroy?.();sectionMount=null;}
     function disposeLifecycle(){lifecycleMount?.controller?.dispose?.();lifecycleMount=null;}
     function mountLifecycle(){
@@ -151,11 +213,12 @@ if(view==='actions'){if(!ops||opsError)return head+opsHtml(ops,opsError,'summary
       const previous={projectId:selected,view,viewStageKey},oldKey=screenKey();
       // This changes only the management overlay; report state stays mounted.
       // Management form edits are retained by pmDrafts, independently of research saves.
-      return guard.run(null,()=>{scrollPositions.set(oldKey,pageContent.scrollTop);selected=id||selected;view=nextView;viewStageKey=nextView==="stages"?nextStage:null;routeContext=nextContext;navigationError="";saveView();if(!historyNavigation)setRoute(selected,view,false,viewStageKey);render();pageContent.scrollTop=scrollPositions.get(screenKey())||0;},e=>{navigationError=e.message||"打开项目失败，请重试。";setRoute(previous.projectId,previous.view,true,previous.viewStageKey);render();});
+      return guard.run(null,()=>{scrollPositions.set(oldKey,pageContent.scrollTop);if(view==='library')rememberLibrary();selected=id||selected;view=nextView;viewStageKey=nextView==="stages"?nextStage:null;routeContext=nextContext;navigationError="";saveView();if(!historyNavigation)setRoute(selected,view,false,viewStageKey);render();pageContent.scrollTop=scrollPositions.get(screenKey())||0;},e=>{navigationError=e.message||"打开项目失败，请重试。";setRoute(previous.projectId,previous.view,true,previous.viewStageKey);render();});
     }
     detailEl.addEventListener('input',rememberInput);detailEl.addEventListener('change',rememberInput);
     function beforeUnload(e){if([...pmDrafts.keys()].some(key=>key.startsWith(draftNamespace+":"))){e.preventDefault();e.returnValue="";}}
     addEventListener('beforeunload',beforeUnload);
+    addEventListener('pagehide',rememberLibrary);
     const headers=()=>typeof options.headers==="function"?options.headers():{};
     async function api(body){const draftKey=renderedKey,draft=pmDrafts.get(draftKey),r=await fetch("/api/projects",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},headers()),body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"操作失败");if(body.action==="updateMeta"&&pmDrafts.get(draftKey)===draft)pmDrafts.delete(draftKey);return d;}
     async function preserveForAction(){if(options.preserveDraft&&await options.preserveDraft({projectId:selected,view,viewStageKey})===false)throw new Error('保存失败，未执行操作；请重试保存。');}
@@ -180,14 +243,23 @@ if(view==='actions'){if(!ops||opsError)return head+opsHtml(ops,opsError,'summary
     async function loadOps(id){if(!id||opsLoading.has(id))return;opsLoading.add(id);delete opsErrors[id];try{const r=await fetch("/api/investmentops?projectId="+encodeURIComponent(id),{headers:headers()}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"执行台加载失败");opsCache[id]=d.ops;}catch(e){opsErrors[id]=e.message;}finally{opsLoading.delete(id);if(selected===id)render();}}
     async function loadIntelligence(id){if(!id||intelligenceLoading.has(id))return;intelligenceLoading.add(id);delete intelligenceErrors[id];try{const r=await fetch("/api/projectintelligence?projectId="+encodeURIComponent(id),{headers:headers()}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"项目智能总览加载失败");intelligenceCache[id]=d.readModel;}catch(e){intelligenceErrors[id]=e.message;}finally{intelligenceLoading.delete(id);if(selected===id)render();}}
     async function loadWorkspace(id,requestedView){if(!id||!["data","files","decisions","spatial","members"].includes(requestedView))return;const key=id+":"+requestedView;if(workspaceLoading.has(key))return;workspaceLoading.add(key);delete workspaceErrors[key];try{const r=await fetch("/api/projectworkspace?projectId="+encodeURIComponent(id)+"&view="+encodeURIComponent(requestedView),{headers:headers()}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"项目工作区加载失败");workspaceCache[key]=d;}catch(e){workspaceErrors[key]=e.message;}finally{workspaceLoading.delete(key);if(selected===id&&view===requestedView)render();}}
-    function setRoute(id,nextView,replace,nextStage=viewStageKey){if(!root.ProjectWorkspaceUI||(!id&&nextView!=="library"))return;const hash=nextView==="library"?"#investment/projects":root.ProjectWorkspaceUI.route(id,nextView,nextStage,routeContext);if(location.hash===hash)return;if(replace)history.replaceState(null,"",hash);else history.pushState(null,"",hash);}
-    function visible(){
-      const arr=projects.filter(p=>(tab==="archived")===!!p.archived&&matches(p,query));
-      return arr.sort(sort==="name"?(a,b)=>String(a.name).localeCompare(String(b.name),"zh-CN"):sort==="progress"?(a,b)=>b.progress-a.progress:(a,b)=>b.updated_at-a.updated_at);
+    function setRoute(id,nextView,replace,nextStage=viewStageKey){
+      if(!root.ProjectWorkspaceUI||(!id&&nextView!=="library"))return;
+      const hash=nextView==="library"?"#investment/projects":root.ProjectWorkspaceUI.route(id,nextView,nextStage,routeContext);
+      if(location.hash===hash)return;
+      const state=userId?{pmLibrary:position()}:null;
+      if(replace)history.replaceState(state,"",hash);else history.pushState(state,"",hash);
+    }
+    function filtersHtml(base,optionsFor){
+      return [['district','行政区',base.map(p=>p.district)],['street','街道',base.filter(p=>!libraryFilters.district||p.district===libraryFilters.district).map(p=>p.street)]].map(([key,label,values])=>{
+        const choices=values.filter(Boolean);
+        return choices.length||libraryFilters[key]?'<label>'+label+'<select data-pm-filter="'+key+'">'+optionsFor(key,choices)+'</select></label>':'';
+      }).join('');
+
     }
     function render(){
       if(!overlay.isConnected)return;
-      const rows=visible(),p=projects.find(p=>p.id===selected),library=view==="library";
+      const p=projectsLoading?null:projects.find(p=>p.id===selected),library=view==="library";
       overlay.classList.toggle("pm-library-page",library);
       overlay.querySelector(".pm-toolbar").hidden=!library;
       listEl.hidden=!library;detailEl.hidden=library;
@@ -195,33 +267,49 @@ if(view==='actions'){if(!ops||opsError)return head+opsHtml(ops,opsError,'summary
       sidebar.innerHTML='<button class="pm-library-link" data-pm-library>← 项目库 / 切换项目</button>'+
         (p?'<div class="pm-current-project"><small>当前项目</small><b>'+esc(p.name||"未命名项目")+'</b></div>':'<div class="pm-current-project"><b>投资全周期</b><small>请先在项目库选择项目</small></div>')+
         (!library&&p&&root.ProjectWorkspaceUI?root.ProjectWorkspaceUI.nav(selected,view):'<div class="pm-library-guide"><b>先选项目，再办业务</b><p>选定项目后，左侧会展开项目管理、数据、决策与成果功能。</p></div>');
-      listEl.innerHTML='<nav aria-label="项目分类" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px">'+[['project','正式项目'],['research','AI可研项目']].map(([key,label])=>'<button type="button" class="pm-tab'+(libraryKind===key?' active':'')+'" data-pm-kind="'+key+'" aria-pressed="'+(libraryKind===key)+'">'+label+'</button>').join('')+'</nav>'+libraryTables(projects,studies,query,sort,libraryErrors,researchLoading,tab,libraryFilters)+(libraryKind==='research'&&researchOffset!=null?'<button class="ub-btn" data-pm-research-more '+(researchLoading?'disabled':'')+'>加载更多可研</button>':'');
+      listEl.innerHTML='<nav aria-label="项目分类" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px">'+[['project','正式项目'],['research','AI可研项目']].map(([key,label])=>'<button type="button" class="pm-tab'+(libraryKind===key?' active':'')+'" data-pm-kind="'+key+'" aria-pressed="'+(libraryKind===key)+'">'+label+'</button>').join('')+'</nav>'+libraryTables(projects,studies,query,sort,libraryErrors,researchLoading,tab,libraryFilters,{...pages,projectsLoading});
       if(libraryKind==='project'){
         const base=projects.filter(p=>(tab==='archived')===!!p.archived&&matches(p,query));
         const sources=[['all','全部项目',base.length],['business','业务项目（非台账）',base.filter(p=>!p.portfolio).length],['ledger','导入台账',base.filter(p=>p.portfolio).length]];
         const optionsFor=(key,values)=>'<option value="">全部</option>'+[...new Set([...values,...(libraryFilters[key]?[libraryFilters[key]]:[])])].sort((a,b)=>a.localeCompare(b,'zh-CN')).map(v=>'<option value="'+esc(v)+'"'+(libraryFilters[key]===v?' selected':'')+'>'+esc(v)+'</option>').join('');
-        const count=listEl.querySelectorAll('[data-pm-select]').length;
-        listEl.querySelector('nav').insertAdjacentHTML('afterend','<section class="pm-library-filters" aria-label="正式项目筛选"><div class="pm-filter-sources">'+sources.map(([key,label,n])=>'<button type="button" class="pm-tab'+(libraryFilters.source===key?' active':'')+'" data-pm-source="'+key+'" aria-pressed="'+(libraryFilters.source===key)+'">'+label+' · '+n+'</button>').join('')+'</div><label>项目类型<select data-pm-filter="type">'+optionsFor('type',base.map(p=>displayType(p.type)))+'</select></label><label>工作阶段<select data-pm-filter="stage">'+optionsFor('stage',base.map(p=>p.stage||'阶段待确认'))+'</select></label><button type="button" class="ub-btn" data-pm-clear-filters>清除筛选</button><span class="pm-filter-count" role="status">显示 '+count+' / '+base.length+' 项（当前搜索及归档范围）</span></section>');
-        listEl.querySelectorAll('[data-pm-source]').forEach(b=>b.onclick=()=>{libraryFilters.source=b.dataset.pmSource;render();});
-        listEl.querySelectorAll('[data-pm-filter]').forEach(s=>s.onchange=()=>{libraryFilters[s.dataset.pmFilter]=s.value;render();});
-        listEl.querySelector('[data-pm-clear-filters]').onclick=()=>{libraryFilters={source:'all',type:'',stage:''};query='';document.getElementById('pmSearch').value='';render();};
+        const count=listEl.querySelector(".pm-library-section").dataset.pmTotal;
+        listEl.querySelector('nav').insertAdjacentHTML('afterend','<section class="pm-library-filters" aria-label="正式项目筛选"><div class="pm-filter-sources">'+sources.map(([key,label,n])=>'<button type="button" class="pm-tab'+(libraryFilters.source===key?' active':'')+'" data-pm-source="'+key+'" aria-pressed="'+(libraryFilters.source===key)+'">'+label+' · '+n+'</button>').join('')+'</div><label>项目类型<select data-pm-filter="type">'+optionsFor('type',base.map(p=>displayType(p.type)))+'</select></label><label>工作阶段<select data-pm-filter="stage">'+optionsFor('stage',base.map(p=>p.stage||'阶段待确认'))+'</select></label>'+filtersHtml(base,optionsFor)+'<button type="button" class="ub-btn" data-pm-clear-filters>清除筛选</button><span class="pm-filter-count" role="status">'+((projectsLoading||libraryErrors.projects)?'':'筛选结果 '+count+' / '+base.length+' 项')+'</span></section>');
+        listEl.querySelectorAll('[data-pm-source]').forEach(b=>b.onclick=()=>{libraryFilters.source=b.dataset.pmSource;pages.project=1;render();});
+        listEl.querySelectorAll('[data-pm-filter]').forEach(s=>s.onchange=()=>{libraryFilters[s.dataset.pmFilter]=s.value;if(s.dataset.pmFilter==='district')libraryFilters.street='';pages.project=1;render();});
+        listEl.querySelector('[data-pm-clear-filters]').onclick=()=>{libraryFilters=defaultFilters();resetPages();query='';document.getElementById('pmSearch').value='';render();};
       }
       listEl.querySelectorAll('.pm-library-section').forEach(section=>{section.hidden=section.querySelector('[data-pm-create]').dataset.pmCreate!==libraryKind;});
       listEl.querySelectorAll('[data-pm-kind]').forEach(button=>{button.onclick=()=>{libraryKind=button.dataset.pmKind;render();};});
+      listEl.querySelectorAll('[data-pm-page]').forEach(button=>button.onclick=()=>{
+        if(button.disabled)return;
+        pages[libraryKind]=Number(button.dataset.pmPage);render();pageContent.scrollTop=0;
+      });
+      const searchInput=overlay.querySelector('#pmSearch'),sortSelect=overlay.querySelector('#pmSort');
+      searchInput.placeholder=libraryKind==='research'?'搜索可研名称、关联项目或类别':'搜索项目名称、地址、区街、负责人或标签';
+      searchInput.setAttribute('aria-label',searchInput.placeholder);sortSelect.setAttribute('aria-label','排序');
+      const progressOption=sortSelect.querySelector('[value="progress"]');progressOption.hidden=libraryKind==='research';
+      sortSelect.querySelector('[value="updated"]').textContent=libraryKind==='research'?'按最近记录时间':'按最近更新';
+      sortSelect.value=libraryKind==='research'&&sort==='progress'?'updated':sort;
+      if(libraryErrors.portfolio&&library)listEl.querySelector('nav').insertAdjacentHTML('afterend','<p class="pm-list-warning" role="alert">安居台账未完整加载：'+esc(libraryErrors.portfolio)+' <button type="button" data-pm-reload>重试</button></p>');
       const key=selected+":"+view,workspace=workspaceCache[key]||workspaceErrors[key]&&{error:workspaceErrors[key]};
       const focused=document.activeElement,focusKey=detailEl.contains(focused)?fieldKey(focused):null,selectionStart=focusKey?focused.selectionStart:null,selectionEnd=focusKey?focused.selectionEnd:null;
       const sameScreen=renderedKey===screenKey();
       if(!sameScreen){disposeLifecycle();disposeSection();}
       try{detailEl.innerHTML=library?"":detail(p,options.currentId&&options.currentId(),brainCache[selected],brainErrors[selected],opsCache[selected],opsErrors[selected],intelligenceCache[selected],intelligenceErrors[selected],view,workspace,viewStageKey);}catch(e){detailEl.innerHTML='<div class="pm-workspace-error"><b>此页面暂时无法显示</b><p>已保留其他页面和草稿，请重试。</p><button type="button" data-pm-retry-all>重试当前页面</button></div>';}
+      if(!library&&!p&&selected){
+        const message=projectsLoading?'正在核对项目访问权限…':libraryErrors.projects?'项目列表读取失败，请重试。':'此项目当前不可查看，请核对项目成员权限。';
+        detailEl.innerHTML='<div class="pm-workspace-error" role="status"><b>'+message+'</b>'+(libraryErrors.projects?'<button type="button" data-pm-reload>重试</button>':'')+'</div>';
+      }
+      if(!library&&onReturn)detailEl.insertAdjacentHTML('afterbegin','<button type="button" class="pm-origin-return" data-pm-origin>← 返回数据库中心</button>');
       renderedKey=screenKey();
-      if(!library&&routeContext?.entityId)detailEl.insertAdjacentHTML('afterbegin',entityDetail(routeContext,brainCache[selected],intelligenceCache[selected],opsCache[selected]));
-      if(!library&&routeContext?.stageKey&&ui?.stage(routeContext.stageKey))detailEl.insertAdjacentHTML('afterbegin','<div class="pm-context-return"><button class="ub-btn" data-pm-stage-view="'+esc(routeContext.stageKey)+'">← 返回'+esc(ui.stage(routeContext.stageKey).label)+'</button><span>当前工具查看全项目资料</span></div>');
+      if(!library&&p&&routeContext?.entityId)detailEl.insertAdjacentHTML('afterbegin',entityDetail(routeContext,brainCache[selected],intelligenceCache[selected],opsCache[selected]));
+      if(!library&&p&&routeContext?.stageKey&&ui?.stage(routeContext.stageKey))detailEl.insertAdjacentHTML('afterbegin','<div class="pm-context-return"><button class="ub-btn" data-pm-stage-view="'+esc(routeContext.stageKey)+'">← 返回'+esc(ui.stage(routeContext.stageKey).label)+'</button><span>当前工具查看全项目资料</span></div>');
       if(navigationError)detailEl.insertAdjacentHTML('afterbegin','<div class="pm-workspace-error" role="alert">'+esc(navigationError)+'</div>');
       const feedback=stageFeedback.get(selected);if(!library&&feedback)detailEl.querySelector('.pm-work-stage')?.insertAdjacentHTML('afterend','<div class="pm-stage-feedback" role="status">'+esc(feedback.message)+(feedback.undo?'<button type="button" data-pm-undo-stage>撤销</button>':'')+'</div>');
       const group=library?"library":["facts","data","files","spatial"].includes(view)?"data":["decisions","actions","scenarios"].includes(view)?"decisions":["versions","acceptance"].includes(view)?"versions":"library";
       overlay.querySelectorAll('[data-pm-head-view]').forEach(b=>b.classList.toggle('active',b.dataset.pmHeadView===group));
-      if(!library){const failed=brainErrors[selected]||opsErrors[selected]||intelligenceErrors[selected];if(failed&&["overview","stages","facts","files","actions","scenarios","acceptance","decisions"].includes(view))detailEl.insertAdjacentHTML("beforeend",'<button class="ub-btn ghost" data-pm-retry-all>重试当前页面数据</button>');}
-      if(view==='scenarios'&&!library){const scenarioActions=(opsCache[selected]?.scenarios||[]).map(s=>'<div class="pm-inline"><b>'+esc(s.name)+'</b><span>'+esc(({draft:'私人草稿',returned:'已退回',submitted:'待负责人采纳',selected:'当前采纳',archived:'历史方案'})[s.status]||s.status)+'</span>'+[['canSubmit','submitScenario','提交负责人'],['canAdopt','selectScenario','采纳为当前方案'],['canReturn','returnScenario','退回修改']].filter(([flag])=>s[flag]).map(([,action,label])=>'<button class="ub-btn" data-pm-scenario-action="'+action+'" data-id="'+esc(s.id)+'">'+label+'</button>').join('')+'</div>').join('');detailEl.insertAdjacentHTML('beforeend','<section class="pm-detail-section"><h3>方案提交与采纳</h3>'+scenarioActions+'</section>');}
+      if(!library&&p){const failed=brainErrors[selected]||opsErrors[selected]||intelligenceErrors[selected];if(failed&&["overview","stages","facts","files","actions","scenarios","acceptance","decisions"].includes(view))detailEl.insertAdjacentHTML("beforeend",'<button class="ub-btn ghost" data-pm-retry-all>重试当前页面数据</button>');}
+      if(view==='scenarios'&&!library&&p){const scenarioActions=(opsCache[selected]?.scenarios||[]).map(s=>'<div class="pm-inline"><b>'+esc(s.name)+'</b><span>'+esc(({draft:'私人草稿',returned:'已退回',submitted:'待负责人采纳',selected:'当前采纳',archived:'历史方案'})[s.status]||s.status)+'</span>'+[['canSubmit','submitScenario','提交负责人'],['canAdopt','selectScenario','采纳为当前方案'],['canReturn','returnScenario','退回修改']].filter(([flag])=>s[flag]).map(([,action,label])=>'<button class="ub-btn" data-pm-scenario-action="'+action+'" data-id="'+esc(s.id)+'">'+label+'</button>').join('')+'</div>').join('');detailEl.insertAdjacentHTML('beforeend','<section class="pm-detail-section"><h3>方案提交与采纳</h3>'+scenarioActions+'</section>');}
       bind();
       detailEl.querySelectorAll('[data-pm-scenario-action]').forEach(b=>b.onclick=async()=>{const scenarioProjectId=selected,action=b.dataset.pmScenarioAction,reason=action==='returnScenario'?prompt('退回原因（必填）'):'';if(action==='returnScenario'&&!reason?.trim())return;b.disabled=true;try{await opsApi({action,projectId:scenarioProjectId,scenarioId:b.dataset.id,reason});delete opsCache[scenarioProjectId];if(selected===scenarioProjectId)await loadOps(scenarioProjectId);}catch(e){alert(e.message);}finally{if(b.isConnected)b.disabled=false;}});
       restoreInputs();
@@ -256,11 +344,11 @@ if(view==='actions'){if(!ops||opsError)return head+opsHtml(ops,opsError,'summary
       const heading=detailEl.querySelector('.pm-eyebrow');
       if(heading)heading.textContent='项目工作区 · '+(PM_ROLE[selectedProject?.role]||'权限待确认');
       listEl.querySelectorAll('[data-pm-select]').forEach(b=>b.onclick=()=>{const id=b.dataset.pmSelect,saved=ui?.readViewPreference(preferenceStorage(),userId,id),work=ui?.workStage(projects.find(x=>x.id===id),brainCache[id],intelligenceCache[id]);return navigate(id,saved?.view||"overview",saved?.viewStageKey||(saved?null:work?.key||null));});
-      listEl.querySelectorAll('[data-pm-research]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await root.ResearchUI.openResearch(b.dataset.pmResearch);}catch(e){alert(e.message);}finally{if(b.isConnected)b.disabled=false;}});
-      listEl.querySelectorAll('[data-pm-legacy]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const opened=await (options.openAiReport||options.openProject)?.(b.dataset.pmLegacy);if(opened){activeCleanup?.();overlay.remove();}}catch(e){navigationError='未切换可研：'+(e.message||'请重试');render();}finally{if(b.isConnected)b.disabled=false;}});
-      listEl.querySelectorAll('[data-pm-reload]').forEach(b=>b.onclick=load);
+      listEl.querySelectorAll('[data-pm-research]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{rememberLibrary();await root.ResearchUI.openResearch(b.dataset.pmResearch);}catch(e){alert(e.message);}finally{if(b.isConnected)b.disabled=false;}});
+      listEl.querySelectorAll('[data-pm-legacy]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{rememberLibrary();const opened=await (options.openAiReport||options.openProject)?.(b.dataset.pmLegacy);if(opened){activeCleanup?.();overlay.remove();}}catch(e){navigationError='未切换可研：'+(e.message||'请重试');render();}finally{if(b.isConnected)b.disabled=false;}});
+      overlay.querySelectorAll('[data-pm-reload]').forEach(b=>b.onclick=load);
       listEl.querySelectorAll('[data-pm-research-reload]').forEach(b=>b.onclick=()=>loadResearch());
-      listEl.querySelectorAll('[data-pm-research-more]').forEach(b=>b.onclick=()=>loadResearch(true));
+      overlay.querySelectorAll('[data-pm-origin]').forEach(button=>button.onclick=()=>close(true));
       overlay.querySelectorAll('[data-pm-library]').forEach(b=>b.onclick=()=>navigate(selected,"library"));
       overlay.querySelectorAll('[data-pw-view]').forEach(b=>b.onclick=()=>navigate(selected,b.dataset.pwView,null,false,b.dataset.pwStage?{stageKey:b.dataset.pwStage,entityId:b.dataset.pwEntityId,entityType:b.dataset.pwEntityType,returnView:b.dataset.pwReturnView}:null));
       detailEl.querySelectorAll('[data-pm-stage-view]').forEach(b=>b.onclick=()=>navigate(selected,"stages",b.dataset.pmStageView));
@@ -308,26 +396,94 @@ if(view==='actions'){if(!ops||opsError)return head+opsHtml(ops,opsError,'summary
       overlay.querySelectorAll('[data-pm-purge]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await preserveForAction();await purgeProject(b.dataset.pmPurge);}catch(e){alert(e.message||'删除失败');}finally{if(b.isConnected)b.disabled=false;}});
       detailEl.querySelectorAll('[data-pm-meta]').forEach(b=>b.onclick=async()=>{const tags=document.getElementById("pmTags").value.split(/[、,，]/).map(x=>x.trim()).filter(Boolean),status=document.getElementById("pmStatus").value,saved=await api({action:"updateMeta",id:b.dataset.pmMeta,status,tags});if(options.updateCurrentMeta&&b.dataset.pmMeta===options.currentId())options.updateCurrentMeta({status,tags},saved.updatedAt);await load();});
     }
-    async function load(){delete libraryErrors.projects;delete libraryErrors.portfolio;try{const loaded=new Map();let offset=0;do{const r=await fetch("/api/projects?offset="+offset,{headers:headers()}),d=await r.json();if(r.status===401){projects=[];options.onAuthExpired?.();return;}if(!r.ok||!d.ok)throw new Error(d.error||"项目加载失败");for(const item of d.list||[])loaded.set(item.id,item);const next=d.nextOffset??null;if(next!==null&&(!Number.isSafeInteger(next)||next<=offset))throw new Error("项目分页异常，请重新加载");offset=next;}while(offset!==null);projects=[...loaded.values()];}catch(e){libraryErrors.projects=e.message;}try{const {fetchPortfolio}=await import('./project-map/portfolio-ui.mjs');const ledger=await fetchPortfolio(headers,AbortSignal.timeout(30000));for(const p of ledger){const found=projects.find(x=>x.id===p.id);if(found){found.portfolio=p.portfolio;if(found.stage==='项目发现')found.stage='台账导入 · 流程待核实';}else projects.push({...p,location:p.address,owner:p.portfolio.owner,stage:'台账导入 · 流程待核实',tags:['安居项目台账']});}}catch(e){libraryErrors.portfolio=e.message;}render();if(libraryErrors.portfolio){const warning=document.createElement('p');warning.textContent='安居台账未完整加载：'+libraryErrors.portfolio;warning.style.color='#b42318';listEl.prepend(warning);}}
-    async function loadResearch(more=false){const ticket=++researchTicket;researchLoading=true;delete libraryErrors.research;if(!more){studies=[];researchOffset=null;}render();try{if(!root.ResearchUI?.listRecords)throw new Error('研究组件未加载，请刷新页面');const d=await root.ResearchUI.listRecords(tab==='archived'?'abandoned':'active',more?researchOffset:0);if(ticket!==researchTicket)return;studies=more?studies.concat(d.items||[]):d.items||[];researchOffset=d.nextOffset??null;}catch(e){if(ticket===researchTicket)libraryErrors.research=e.message;}finally{if(ticket===researchTicket){researchLoading=false;render();}}}
-    function onHistory(){const r=root.ProjectWorkspaceUI&&root.ProjectWorkspaceUI.parseRoute(location.hash);if(!overlay.isConnected){activeCleanup?.();return;}if(!r){guard.run(options.preserveDraft?()=>options.preserveDraft({projectId:selected,view,viewStageKey}):null,()=>{activeCleanup?.();overlay.remove();},e=>{navigationError=e.message||"草稿保存失败，已保留当前页面。";setRoute(selected,view,true);render();});return;}navigate(r.projectId||selected,r.view,r.viewStageKey||null,true,r.context||null);}
+    let projectTicket=0;
+    async function load(){
+      const ticket=++projectTicket;projectsLoading=true;delete libraryErrors.projects;delete libraryErrors.portfolio;
+      const loaded=new Map();render();
+      try{
+        let offset=0;
+        do{
+          const r=await fetch('/api/projects?offset='+offset,{headers:headers()}),d=await r.json();
+          if(ticket!==projectTicket||!overlay.isConnected)return;
+          if(r.status===401){projects=[];libraryErrors.projects='登录已过期，请重新登录';options.onAuthExpired?.();return;}
+          if(!r.ok||!d.ok)throw new Error(d.error||'项目加载失败');
+          for(const item of d.list||[])loaded.set(item.id,item);
+          const next=d.nextOffset??null;
+          if(next!==null&&(!Number.isSafeInteger(next)||next<=offset))throw new Error('项目分页异常，请重新加载');
+          offset=next;
+        }while(offset!==null);
+        try{
+          const [{fetchPortfolio},{splitPortfolioFields}]=await Promise.all([import('./project-map/portfolio-ui.mjs'),import('./project-map/portfolio-fields.mjs')]);
+          const ledger=await fetchPortfolio(headers,AbortSignal.timeout(30000));
+          for(const p of ledger){
+            const area=ledgerArea(p.portfolio,splitPortfolioFields),found=loaded.get(p.id);
+            if(found){
+              found.portfolio=p.portfolio;
+              // Keep an explicit project value if the ledger agrees, otherwise leave the dimension pending.
+              for(const [key,value] of Object.entries(area))found[key]=!found[key]||found[key]===value?value:'';
+              if(found.stage==='项目发现')found.stage='台账导入 · 流程待核实';
+            }else loaded.set(p.id,{...p,...area,location:p.address,owner:p.portfolio.owner,stage:'台账导入 · 流程待核实',tags:['安居项目台账']});
+          }
+        }catch(e){if(ticket===projectTicket)libraryErrors.portfolio=e.message;}
+        if(ticket===projectTicket)projects=[...loaded.values()];
+      }catch(e){if(ticket===projectTicket){projects=[];libraryErrors.projects=e.message;}}
+      finally{if(ticket===projectTicket){projectsLoading=false;render();}}
+    }
+    async function loadResearch(){
+      const ticket=++researchTicket,status=tab==='archived'?'abandoned':'active',loaded=new Map();
+      researchLoading=true;studies=[];delete libraryErrors.research;render();
+      try{
+        if(!root.ResearchUI?.listRecords)throw new Error('研究组件未加载，请刷新页面');
+        let offset=0;
+        do{
+          const d=await root.ResearchUI.listRecords(status,offset);
+          if(ticket!==researchTicket)return;
+          for(const item of d.items||[])loaded.set(item.researchId||item.id,item);
+          const next=d.nextOffset??null;
+          if(next!==null&&(!Number.isSafeInteger(next)||next<=offset))throw new Error('研究分页异常，请重新加载');
+          offset=next;
+        }while(offset!==null);
+        studies=[...loaded.values()];
+      }catch(e){if(ticket===researchTicket)libraryErrors.research=e.message;}
+      finally{if(ticket===researchTicket){researchLoading=false;render();}}
+    }
+    function onHistory(){const r=root.ProjectWorkspaceUI&&root.ProjectWorkspaceUI.parseRoute(location.hash);if(!overlay.isConnected){activeCleanup?.();return;}if(!r){guard.run(options.preserveDraft?()=>options.preserveDraft({projectId:selected,view,viewStageKey}):null,()=>{activeCleanup?.();overlay.remove();if(onReturn&&location.hash===returnHash)onReturn();},e=>{navigationError=e.message||"草稿保存失败，已保留当前页面。";setRoute(selected,view,true);render();});return;}navigate(r.projectId||selected,r.view,r.viewStageKey||null,true,r.context||null);}
     // Closing this overlay does not leave or replace the report underneath.
     // Unsaved management fields remain in pmDrafts and report autosave continues.
-    function close(){activeCleanup?.();overlay.remove();if(returnHash)history.pushState(null,"",returnHash);else history.pushState(null,"",location.pathname+location.search);return Promise.resolve(true);}
-    overlay.onclick=e=>{if(e.target===overlay)close();};document.getElementById("ppClose").onclick=close;
+    function close(restore=false){
+      if(!overlay.isConnected)return Promise.resolve(false);
+      rememberLibrary();activeCleanup?.();overlay.remove();
+      history.pushState(returnState,"",returnHash||location.pathname+location.search);
+      if(restore&&onReturn)onReturn();
+      return Promise.resolve(true);
+    }
+    overlay.onclick=e=>{if(e.target===overlay)close(true);};document.getElementById("ppClose").onclick=()=>close(true);
+    if(onReturn){const button=document.getElementById('ppClose');button.title='返回数据库中心';button.setAttribute('aria-label',button.title);}
     addEventListener("popstate",onHistory);
     addEventListener("hashchange",onHistory);
-    activeCleanup=()=>{guard.cancel();researchTicket++;disposeLifecycle();disposeSection();removeEventListener("popstate",onHistory);removeEventListener("hashchange",onHistory);removeEventListener('beforeunload',beforeUnload);activeCleanup=null;};
-    document.getElementById("pmSearch").oninput=e=>{query=e.target.value;render();};document.getElementById("pmSort").onchange=e=>{sort=e.target.value;render();};
-    document.querySelectorAll('[data-pm-tab]').forEach(b=>{if(b.dataset.pmTab==='archived')b.textContent='已归档 / 已废止';b.onclick=()=>{tab=b.dataset.pmTab;document.querySelectorAll('[data-pm-tab]').forEach(x=>x.classList.toggle("active",x===b));loadResearch();};});
+    activeCleanup=()=>{guard.cancel();researchTicket++;projectTicket++;disposeLifecycle();disposeSection();removeEventListener("popstate",onHistory);removeEventListener("hashchange",onHistory);removeEventListener('beforeunload',beforeUnload);removeEventListener("pagehide",rememberLibrary);activeCleanup=null;};
+    const searchInput=document.getElementById("pmSearch");searchInput.value=query;
+    searchInput.oninput=e=>{query=e.target.value;resetPages();render();};
+    document.getElementById("pmSort").onchange=e=>{sort=e.target.value;resetPages();render();};
+    document.querySelectorAll('[data-pm-tab]').forEach(b=>{if(b.dataset.pmTab==='archived')b.textContent='已归档 / 已废止';b.classList.toggle("active",b.dataset.pmTab===tab);b.onclick=()=>{tab=b.dataset.pmTab;resetPages();document.querySelectorAll('[data-pm-tab]').forEach(x=>x.classList.toggle("active",x===b));loadResearch();};});
     document.querySelectorAll('[data-pm-head-view]').forEach(b=>{if(b.dataset.pmHeadView!=="library")b.textContent="本项目 · "+({data:"数据",decisions:"决策",versions:"成果"}[b.dataset.pmHeadView]||"");b.onclick=()=>{const next=b.dataset.pmHeadView;if(next!=="library"&&!projects.some(p=>p.id===selected)){alert("请先从项目库选择项目；数据、决策和成果均属于所选项目。");return;}return navigate(selected,next);};});
+    overlay.querySelectorAll('[data-pm-module]').forEach(button=>button.onclick=async()=>{
+      if(button.dataset.pmModule==='invest')return navigate(selected,'library');
+      const enter={database:onReturn||root.DatabaseCenterNavigation?.open,ai:root.openAiReportModulePage,map:root.openProjectCityMap}[button.dataset.pmModule];
+      if(typeof enter!=='function'){alert('此入口暂未加载，请刷新页面后重试。');return;}
+      button.disabled=true;
+      try{await preserveForAction();if(!overlay.isConnected)return;await close();await enter();}
+      catch(e){alert(e.message||'暂时无法切换模块，请重试。');}
+      finally{if(button.isConnected)button.disabled=false;}
+    });
     document.getElementById("pmNew").textContent='＋ 新增可研';
     document.getElementById("pmNew").onclick=async()=>{if(await close())root.ResearchUI?.create();};
     const portfolioButton=document.createElement('button');portfolioButton.className='btn ghost';portfolioButton.textContent='导入安居台账';portfolioButton.onclick=async()=>{try{const {openPortfolioImport}=await import('./project-map/portfolio-ui.mjs');openPortfolioImport({headers,onSaved:load});}catch(e){alert(e.message);}};document.getElementById('pmNew').after(portfolioButton);
     overlay.addEventListener('click',async e=>{const b=e.target.closest('[data-portfolio-info]');if(!b)return;const p=projects.find(p=>p.id===b.dataset.portfolioInfo);if(!p?.portfolio)return;const {portfolioCard}=await import('./project-map/portfolio-ui.mjs');const d=document.createElement('dialog'),close=document.createElement('button');close.textContent='关闭';close.onclick=()=>d.close();d.append(close,portfolioCard(p.portfolio));d.style.cssText='width:min(650px,90vw);border:0;background:#fff6cf;border-radius:12px';document.body.append(d);d.onclose=()=>d.remove();d.showModal();});
-    setRoute(selected,view,!!initialRoute);
+    setRoute(selected,view,!!fromRoute&&!requestedId);
     await Promise.all([load(),loadResearch()]);
+    if(overlay.isConnected&&view==='library'&&savedPosition)pageContent.scrollTop=savedPosition.scroll||0;
   }
   root.ProjectManager={open,health,matches,displayType};
-  if(typeof module==="object"&&module.exports)module.exports={health,matches,displayType,renderDetail:detail,navigationGuard,researchRows,libraryTables,entityDetail};
+  if(typeof module==="object"&&module.exports)module.exports={health,matches,displayType,renderDetail:detail,navigationGuard,researchRows,libraryTables,ledgerArea,entityDetail};
 })(typeof window!=="undefined"?window:globalThis);

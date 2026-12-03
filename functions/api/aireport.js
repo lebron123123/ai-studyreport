@@ -231,7 +231,7 @@ async function doParseLegacyDoc(context, body){
     const first=Array.isArray(results)?results[0]:results,text=String(first&&first.data||"").trim();
     if(!text)return json({ok:false,error:"未从该 .doc 提取到文字；文件可能已损坏、加密或只有图片"},422);
     const clipped=text.slice(0,80000);
-    return json({ok:true,text:clipped+(text.length>80000?"\n…（超长材料已保留前8万字）":""),truncated:text.length>80000});
+    return json({ok:true,text:clipped+(text.length>80000?"\n…（超长材料已保留前8万字）":""),truncated:text.length>80000,originalCharacters:text.length});
   }catch(error){
     return json({ok:false,error:"旧版 .doc 解析失败："+String(error&&error.message||error||"未知错误")+"。可尝试用 Word 另存为 .docx 后重试"},422);
   }

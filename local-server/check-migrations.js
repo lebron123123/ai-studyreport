@@ -38,7 +38,16 @@ async function fingerprint(schema){
 }
 try{
   await client.connect();
-  for(const schema of schemas)await client.query(`CREATE SCHEMA ${quote(schema)}`);
+  await client.query("BEGIN");
+  // Both isolated schemas need the same pgvector types on a fresh database.
+  await client.query("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public");
+  for(const schema of schemas){
+    await client.query(`CREATE SCHEMA ${quote(schema)}`);
+    await client.query(`SET search_path TO ${quote(schema)}, public`);
+    // Migrations reference the base projects table. Triggers must be tested on
+    // this isolated copy, never on the fallback table in the public schema.
+    await client.query(fs.readFileSync(path.join(root,'local-server/schema-postgres.sql'),'utf8'));
+  }
   await apply(schemas[0],files);
   const emptyHash=await fingerprint(schemas[0]);
   await apply(schemas[0],files);
@@ -51,7 +60,10 @@ try{
   console.log(JSON.stringify({ok:true,mode:"postgres",files:files.length,latest:files.at(-1),checks:["empty","idempotent","upgrade"],schemaSha256:emptyHash},null,2));
 }finally{
   if(client._connected){
-    for(const schema of schemas)await client.query(`DROP SCHEMA IF EXISTS ${quote(schema)} CASCADE`);
-    await client.end();
+    try{
+      await client.query("ROLLBACK");
+    }finally{
+      await client.end();
+    }
   }
 }

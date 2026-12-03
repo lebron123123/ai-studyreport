@@ -85,7 +85,7 @@ test("逻辑候选生成期间不把历史整篇生成记录改写为第二轮�
 });
 
 test("重复打开独立模块复用现有界面，不反复重绘长报告和材料台账",()=>{
-  assert.match(reportSource,/if\(document\.querySelector\("#airDocPane \.air-doc-head"\)\)\{airSetDocVisible\(true\);return;\}/);
+  assert.match(reportSource,/if\(pane\?\.querySelector\("\.air-doc-head"\)\)airSetDocVisible\(true\);\s*else if\([^\n]+\)airBuildDocPane\(\);/);
   assert.match(reportSource,/if\(airFocusExistingMessage\("materialCheck"\)\)return;/);
   assert.match(reportSource,/if\(airFocusExistingMessage\("infoCard"\)\)return;/);
   assert.match(reportSource,/data-air-msg-kind=/);

@@ -1,0 +1,117 @@
+.gsdata { box-sizing:border-box; width:min(1380px,96vw); max-height:94vh; padding:0; border:1px solid #abc3d6; border-radius:12px; color:#193247; background:#fff; box-shadow:0 16px 64px #1532493b; }
+.gsdata::backdrop { background:#132e4466; }
+.gsdata header,.gsdata-meta { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:14px 22px; }
+.gsdata header { border-bottom:1px solid #d6e4ed; }
+.gsdata h2,.gsdata h3,.gsdata header p { margin:.25em 0; }
+.gsdata h4 { margin:.95rem 0 .4rem; }
+.gsdata header p,.gsdata small { color:#4a6479; }
+.gsdata button,.gsdata select { padding:.35rem .65rem; border:1px solid #b1c8d9; border-radius:6px; color:#1d5278; background:white; font:inherit; }
+.gsdata button { cursor:pointer; }
+.gsdata button:hover { background:#edf5fb; }
+.gsdata button:focus-visible,.gsdata select:focus-visible { outline:2px solid #176ca6; outline-offset:1px; }
+.gsdata-meta { background:#eef5fa; font-size:.9rem; }
+.gsdata-meta button,.gsdata header button { flex:none; }
+.gsdata [data-unmapped],.gsdata [data-upload-result] { margin:.4rem 1.3rem; font-size:.9rem; }
+.gsdata [data-unmapped] ul { max-height:15vh; overflow:auto; }
+.gsdata [data-upload-result] { color:#30516b; }
+.gsdata [data-layout]:not([hidden]) { display:grid; grid-template-columns:minmax(13rem,31%) minmax(0,1fr); height:min(65vh,680px); }
+.gsdata aside,.gsdata article { overflow:auto; overscroll-behavior:contain; padding:14px; }
+.gsdata aside { border-right:1px solid #d5e3ed; }
+.gsdata aside select { display:block; width:100%; margin:.3rem 0 .7rem; }
+.gsdata nav { display:grid; gap:5px; }
+.gsdata nav button { text-align:left; }
+.gsdata nav button[aria-current=true] { background:#e6f2fb; border-color:#4988b9; }
+.gsdata nav small,.gsdata-evidence small,.gsdata-evidence q { display:block; }
+.gsdata article { overflow-wrap:anywhere; }
+.gsdata details { margin:.7rem 0; }
+.gsdata summary { cursor:pointer; }
+.gsdata-field { border-top:1px solid #dde7ef; padding:.55rem 0; }
+.gsdata-tag { display:inline-block; border-radius:4px; padding:.1rem .35rem; font-size:.8em; color:#6b510e; background:#fff4d8; }
+.gsdata-tag[data-state=conflict] { color:#8d2d26; background:#ffebe9; }
+.gsdata-tag[data-state=confirmed] { color:#18573c; background:#e2f3e9; }
+.gsdata-tag[data-state=auto_confirmed] { color:#18545b; background:#e0f2f3; }
+.gsdata-tag[data-state=lead] { color:#4d5867; background:#eef1f5; }
+.gsdata .gsdata-confidence { display:block; margin:.3rem 0 0; font-size:.83em; line-height:1.45; color:#3f586c; }
+.gsdata-routes { display:flex; flex-wrap:wrap; gap:.3rem; margin:.35rem 0 0; }
+.gsdata-route { display:inline-block; border-radius:4px; padding:.1rem .35rem; font-size:.8em; line-height:1.45; color:#3f5365; background:#eef2f5; }
+.gsdata-route[data-route=web] { color:#194d77; background:#e7f2fd; }
+.gsdata-route[data-route=knowledge] { color:#514285; background:#efebfa; }
+.gsdata-route[data-route=survey] { color:#6c4b12; background:#fff1d8; }
+.gsdata-route[data-route=calculation] { color:#26555e; background:#e5f1f2; }
+.gsdata-source-help { margin:.55rem 0; color:#4a6479; font-size:.85rem; }
+.gsdata .gsdata-official-source { display:block; margin-top:.3rem; }
+.gsdata-official-source a { color:#1d5278; }
+.gsdata-evidence { margin:.4rem 0 0 .5rem; padding-left:.65rem; border-left:2px solid #c6d9e7; }
+.gsdata-evidence q { color:#52616d; font-size:.9rem; }
+.gsdata-evidence button { margin:.25rem 0; }
+.gsdata-rule { background:#f2f6f8; padding:.6rem; }
+.gsdata [hidden] { display:none!important; }
+.gsdata-tabs { display:flex; gap:.5rem; padding:.7rem 1.3rem 0; }
+.gsdata-tabs button[aria-pressed=true] { background:#1d5278; color:white; border-color:#1d5278; }
+.gsdata-table-actions,.gsdata-table-actions [role=group] { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; }
+.gsdata-table-actions { justify-content:space-between; gap:.65rem; }
+.gsdata-table-actions button[aria-pressed=true] { background:#1d5278; color:white; border-color:#1d5278; }
+.gsdata [data-export-status] { margin:.4rem 0 .65rem; }
+.gsdata [data-summary] { padding:.7rem 1.3rem; line-height:1.8; border-bottom:1px solid #d6e4ed; font-size:.9rem; }
+.gsdata [data-summary] small { display:block; line-height:1.6; }
+.gsdata [data-fields],.gsdata [data-overview] { padding:.6rem 1.3rem; }
+.gsdata [data-overview] { background:#f7fafc; }
+.gsdata [data-overview] details { margin:0; }
+.gsdata-filters { display:grid; grid-template-columns:minmax(10rem,1.6fr) repeat(4,minmax(7rem,1fr)); gap:.8rem; font-size:.9rem; }
+.gsdata-filters label { display:grid; gap:.25rem; }
+.gsdata-filters select,.gsdata-filters input { width:100%; min-width:0; box-sizing:border-box; font:inherit; padding:.4rem .6rem; border:1px solid #b1c8d9; border-radius:6px; background:white; color:#193247; }
+.gsdata-filters input:focus-visible { outline:2px solid #176ca6; }
+.gsdata [data-field-total] { margin:.6rem 0; font-size:.9rem; }
+.gsdata-table-wrap { overflow:auto; max-height:46vh; overscroll-behavior:contain; border:1px solid #d6e4ed; }
+.gsdata-table { width:100%; border-collapse:separate; border-spacing:0; font-size:.9rem; line-height:1.55; text-align:left; }
+.gsdata-table thead th { position:sticky; top:0; background:#eaf2f8; z-index:1; white-space:nowrap; }
+.gsdata-table th,.gsdata-table td { padding:.65rem .75rem; border-bottom:1px solid #d6e4ed; vertical-align:top; }
+.gsdata-table tbody th { min-width:10rem; font-weight:500; }
+.gsdata-table small { display:block; font-weight:normal; }
+.gsdata-table td { min-width:8rem; overflow-wrap:anywhere; }
+.gsdata-table td:nth-child(3) { min-width:15rem; }
+.gsdata-table td:nth-child(4) { min-width:12rem; }
+.gsdata-table .gsdata-evidence { margin:0 0 .4rem; }
+.gsdata-table .gsdata-section-link { display:block; border:0; text-align:left; padding:.2rem; }
+.gsdata-table .gsdata-chapter th { background:#f1f6fa; font-weight:600; }
+.gsdata-pager { display:flex; justify-content:center; align-items:center; gap:1rem; padding:.65rem 0 .2rem; }
+.gsdata-empty { color:#657787; }
+.gsdata-gap { color:#835619; font-size:.9em; }
+.gsdata-tag[data-state=missing] { color:#8d2d26; background:#fff0ef; }
+.gsdata-tag[data-state=unknown],.gsdata-tag[data-state=not_applicable],.gsdata-tag[data-state=method_not_selected] { color:#52616d; background:#eef1f4; }
+.gsdata-stage { margin:.5rem 1.3rem; padding:.55rem .75rem; background:#f1f6fa; border-left:3px solid #377aa8; font-size:.9rem; line-height:1.6; }
+.gsdata-stage[data-state=failed] { background:#fff3ed; border-color:#af653a; }
+.gsdata-conditions { margin:.5rem 1.3rem!important; border:1px solid #d6e4ed; border-radius:6px; padding:.65rem .8rem; font-size:.9rem; }
+.gsdata [data-condition-list] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; padding-top:.75rem; }
+.gsdata-condition-intro { grid-column:1/-1; margin:0; }
+.gsdata-condition-item { border-top:1px solid #e2eaf0; padding-top:.55rem; min-width:0; }
+.gsdata-condition { display:flex; gap:.6rem; align-items:flex-end; }
+.gsdata-condition label { display:grid; gap:.35rem; flex:1; min-width:0; }
+.gsdata-condition button { flex:none; }
+.gsdata-condition-note { font-size:.9rem; color:#69551b; }
+.gsdata-condition-assessment { margin-top:.45rem; padding:.42rem .58rem; border-left:2px solid #518e94; background:#eef7f7; color:#18545b; overflow-wrap:anywhere; }
+.gsdata-condition-assessment p,.gsdata-condition-assessment ul { margin:.25rem 0 0; }
+.gsdata-condition-assessment ul { padding-left:1.25rem; }
+.gsdata-intake { margin:.5rem 1.3rem; padding:.6rem .8rem; border:1px solid #d6e4ed; border-radius:6px; }
+.gsdata-intake ul { padding-left:1.2rem; }
+.gsdata [data-review-groups] section+section { margin-top:.75rem; padding-top:.55rem; border-top:1px solid #e2eaf0; }
+.gsdata [data-review-groups] ul { margin:.45rem 0; }
+.gsdata [data-review-groups] li+li { margin-top:.45rem; }
+.gsdata [data-method-plan] { margin-top:.65rem; }
+.gsdata [data-method-options] { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.45rem .75rem; margin:0 0 .7rem; }
+.gsdata-intake small { display:block; color:#526b7e; }
+.gsdata-intake label { display:grid; gap:.25rem; }
+.gsdata-intake select,.gsdata-intake textarea { max-width:100%; box-sizing:border-box; padding:.4rem; font:inherit; }
+.gsdata-intake textarea { width:100%; }
+.gsdata-finance { display:block; margin-top:.35rem; color:#65531d!important; font-size:.85em; }
+.gsdata-finance[data-finance=adopted] { color:#18573c!important; }
+.gsdata button:disabled { cursor:default; opacity:.6; }
+@media(max-width:900px){.gsdata-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.gsdata-meta{flex-wrap:wrap}.gsdata-meta [data-status]{flex:1 1 100%}.gsdata [data-layout]:not([hidden]){height:52vh}}
+@media(max-width:800px){.gsdata [data-condition-list]{grid-template-columns:1fr}}
+@media(max-width:600px){
+  .gsdata [data-layout]:not([hidden]){grid-template-columns:1fr;height:65vh;grid-template-rows:minmax(7rem,27%) minmax(0,1fr)}
+  .gsdata aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:.3rem .6rem;border-right:0;border-bottom:1px solid #d5e3ed}
+  .gsdata aside select{min-width:0}
+  .gsdata aside nav{grid-column:1/-1}
+  .gsdata header,.gsdata-meta{padding:10px}.gsdata h2{font-size:1.2rem}
+}

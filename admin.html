@@ -144,9 +144,11 @@
     <div class="nav-item" id="btnCalcCfg"><span class="ic">🧮</span>测算参数管理</div>
     <div class="nav-item" id="btnExamples"><span class="ic">📖</span>黄金范例库</div>
     <div class="nav-item" id="btnGoldenEval"><span class="ic">🏆</span>可研黄金项目评测</div>
+    <div class="nav-item" id="btnTrainingSamples"><span class="ic">▤</span>微调样本与训练</div>
     <div class="nav-item" id="btnAiRules"><span class="ic">🛡</span>AI生成、审核规则与逻辑</div>
     <div class="nav-item" id="btnRag"><span class="ic">🗂</span>RAG知识库</div>
     <div class="nav-item" id="btnAgent"><span class="ic">🤖</span>Agent调用记录</div>
+    <div class="nav-item" id="btnFieldDatabase"><span class="ic">▦</span>可研项目数据库</div>
     <div class="nav-item" id="btnCases"><span class="ic">📁</span>历史项目案例库</div>
     <div class="nav-item" id="btnPopulation"><span class="ic">👥</span>人口参考表</div>
     <div class="nav-item" id="btnStats"><span class="ic">📊</span>运维看板</div>
@@ -2643,7 +2645,13 @@ else{
   document.getElementById("btnPopulation").onclick = ()=>{ setActiveNav("btnPopulation"); openPopulation(); };
   document.getElementById("btnStats").onclick = ()=>{ setActiveNav("btnStats"); openStats(); };
   document.getElementById("btnWebResearch").onclick = ()=>{ setActiveNav("btnWebResearch"); openWebResearchAdmin(); };
-  (async ()=>{ if(await adminGate()) loadList(); })();
+  (async ()=>{
+    if(!await adminGate()) return;
+    if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+    if(location.hash==='#fieldDatabase' && window.FeasibilityFieldsNavigation) window.FeasibilityFieldsNavigation.open();
+    else if(location.hash==='#trainingSamples' && window.ReportTrainingSamplesNavigation) window.ReportTrainingSamplesNavigation.open();
+    else loadList();
+  })();
 
   /* ===== 运维看板：今日AI调用量占全站上限比例 + 本地部署向量化缓存命中率/Ollama耗时 =====
      数据全部来自真实统计（usage_counters表原子计数、ai-ollama.js进程内累计），不是摆设面板；
@@ -2857,4 +2865,13 @@ if(pptTemplateNav)pptTemplateNav.onclick=()=>{document.querySelectorAll(".nav-it
 <script src="report-logic-export-ui.js?v=20261019.1"></script>
 <script src="report-logic-admin.js?v=20261019.1"></script>
 <script src="report-golden-admin.js?v=1.0"></script>
-<script src="admin-navigation.js?v=1.0"></script>
+<link rel="stylesheet" href="feasibility-fields.css?v=20261104.page1">
+<script src="feasibility-fields-ui.js?v=20261104.page1"></script>
+<script src="feasibility-fields-navigation.js?v=20261104.page1"></script>
+<link rel="stylesheet" href="report-training-samples.css?v=20261105.2">
+<script src="report-import-core.js?v=20261105.1"></script>
+<script src="report-training-samples.js?v=20261105.2"></script>
+<script src="report-training-recipe.js?v=20261105.2"></script>
+<script src="report-training-samples-ui.js?v=20261105.2"></script>
+<script src="report-training-samples-navigation.js?v=20261105.2"></script>
+<script src="admin-navigation.js?v=20261105.1"></script>

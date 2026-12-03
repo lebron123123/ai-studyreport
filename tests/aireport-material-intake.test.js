@@ -24,7 +24,7 @@ test("AI可研接口只为旧版doc提供受限服务端解析",async()=>{
   const token=await signToken(env,1,"u"),dataBase64=Buffer.from("legacy-word-binary").toString("base64");
   const request=new Request("http://test/api/aireport",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({action:"parseLegacyDoc",name:"项目资料.doc",dataBase64})});
   const response=await onRequestPost({request,env}),data=await response.json();
-  assert.equal(response.status,200);assert.equal(data.ok,true);assert.match(data.text,/旧版Word测试项目/);
+  assert.equal(response.status,200);assert.equal(data.ok,true);assert.match(data.text,/旧版Word测试项目/);assert.equal(data.originalCharacters,data.text.length);
 });
 
 test("旧版doc解析拒绝伪装格式并在转换器缺失时给出可操作提示",async()=>{

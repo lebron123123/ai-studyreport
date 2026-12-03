@@ -57,64 +57,50 @@ function mountAnchorNav(){
 
 function renderTOC(){
   const el = document.getElementById("tocList");
-  let items = '<section class="toc-group"><b class="toc-group-label">投资管理</b><div class="toc-item" data-project-manager style="cursor:pointer;"><span class="num">◈</span><span>投资全周期</span><i class="toc-arrow">›</i></div></section>';
-  if(appMode===null){
-    const HM = [
-      {id:"homeAiReport",ic:"✨", label:"AI可研生成"},
-      {id:"homeReportImport",ic:"▤", label:"已有报告完善"},
-      {id:"homeCalc",  ic:"📊", label:"财务测算"},
-      {id:"homeReview",ic:"🔍", label:"可研智能审查"},
-      {id:"homeReport",ic:"📄", label:"可研生成"},
-      {id:"homeOffice",ic:"💬", label:"AI办公助手"},
-      {id:"homePersonalKnowledge",ic:"◇", label:"个人知识库"},
-      {id:"homeAnalysis",ic:"◎", label:"项目数据分析"},
-      {id:"homeProjectMap",ic:"🗺", label:"项目地图"},
-    ];
-    const groups=[
-      {label:"可研与测算",ids:["homeAiReport","homeReportImport","homeCalc","homeReport","homeReview"]},
-      {label:"AI办公",ids:["homeOffice"]},
-      {label:"知识与数据",ids:["homePersonalKnowledge","homeAnalysis","homeProjectMap"]},
-    ];
-    items += groups.map(group=>'<section class="toc-group"><b class="toc-group-label">'+group.label+'</b>'
-      +group.ids.map(id=>{const m=HM.find(x=>x.id===id);return '<div class="toc-item" data-home="'+m.id+'" style="cursor:pointer;"><span class="num">'+m.ic+'</span><span>'+m.label+'</span><i class="toc-arrow">›</i></div>';}).join("")+'</section>').join("");
+  function item(label, icon, attrs, state = '') {
+    const tag = attrs ? 'button' : 'div';
+    const action = attrs ? ' type="button" ' + attrs : '';
+    return '<' + tag + action + ' class="toc-item ' + state + '" title="'+label+'" aria-label="'+label+'"><span class="num" aria-hidden="true">' + icon + '</span><span class="toc-label">' + label + '</span></' + tag + '>';
   }
-  if(appMode!==null){
-    items += '<section class="toc-group"><b class="toc-group-label">当前工作区</b><div class="toc-item" style="cursor:pointer;" onclick="goHome()"><span class="num">⌂</span><span>返回首页</span><i class="toc-arrow">›</i></div>';
+  function group(key, title, children) {
+    return '<section class="toc-group" data-nav-group="' + key + '"><button type="button" class="toc-group-label" aria-expanded="true" aria-controls="workspace-links-' + key + '">' + title + '</button><div id="workspace-links-' + key + '" class="toc-group-links">' + children + '</div></section>';
   }
-  if(appMode!==null){
-    items += '<div class="toc-item '+(appMode==="reportimport"?'active':'')+'" data-report-import style="cursor:pointer;"><span class="num">▤</span><span>已有报告完善</span><i class="toc-arrow">›</i></div>';
-    items += '<div class="toc-item" data-home="homeProjectMap" style="cursor:pointer;"><span class="num">🗺</span><span>项目地图</span><i class="toc-arrow">›</i></div></section>';
+  function homeLink(id, label, icon, state) {
+    return item(label, icon, 'data-home="' + id + '"', state);
   }
-  if(appMode==="calc"){
-    items += '<div class="toc-item" data-calc-experience style="cursor:pointer;"><span class="num">▦</span><span>经验数据库</span><i class="toc-arrow">›</i></div>';
-    const CS = ["选择类型","参数录入","测算结果"];
-    items += CS.map((s,i)=>{
-      const cls = i===scStep?"active":(i<scStep?"done":"");
-      const click = i<scStep? ' data-goc="'+i+'" style="cursor:pointer;"' : '';
-      return '<div class="toc-item '+cls+'"'+click+'><span class="num">'+String(i+1).padStart(2,'0')+'</span><span>'+s+'</span></div>';
-    }).join("");
-  }else if(appMode==="review"){
-    const RS = ["上传报告","审查结果"];
-    items += RS.map((s,i)=>{
-      const cls = i===rvStep?"active":(i<rvStep?"done":"");
-      const click = i<rvStep? ' data-gov="'+i+'" style="cursor:pointer;"' : '';
-      return '<div class="toc-item '+cls+'"'+click+'><span class="num">'+String(i+1).padStart(2,'0')+'</span><span>'+s+'</span></div>';
-    }).join("");
-  }else if(appMode==="report"){
-    items += STEPS.map((s,i)=>{
-      const cls = i===currentStep?"active":(i<currentStep?"done":"");
-      const click = i<currentStep? ' data-gor="'+i+'" style="cursor:pointer;"' : '';
-      return '<div class="toc-item '+cls+'"'+click+'><span class="num">'+String(i+1).padStart(2,'0')+'</span><span>'+s+'</span></div>';
-    }).join("");
+  let items = item('投资全周期','◈','data-project-manager');
+  if (appMode === null) {
+    items += group('feasibility','可研与测算',
+      homeLink('homeAiReport','AI可研生成','✧') + homeLink('homeReportImport','已有报告完善','▤')
+      + homeLink('homeCalc','财务测算','▥') + homeLink('homeReport','可研生成','▧') + homeLink('homeReview','可研智能审查','⌕'));
+    items += homeLink('homeOffice','AI办公助手','◌');
+    items += group('knowledge','知识与数据',
+      homeLink('homeFieldDatabase','可研字段库','▦') + homeLink('homePersonalKnowledge','个人知识库','◇')
+      + homeLink('homeAnalysis','项目数据分析','◎') + homeLink('homeProjectMap','项目地图','⌖'));
+  } else {
+    items += group('current','当前工作区',item('返回首页','⌂','onclick="goHome()"')
+      + homeLink('homeFieldDatabase','可研字段库','▦', appMode === 'fieldDatabase' ? 'active' : '')
+      + item('已有报告完善','▤','data-report-import',appMode === 'reportimport' ? 'active' : '')
+      + homeLink('homeProjectMap','项目地图','⌖'));
+  }
+  if (appMode === 'calc') items += item('经验数据库','▦','data-calc-experience');
+  const flow = appMode === 'calc' ? {steps:['选择类型','参数录入','测算结果'], current:scStep, action:'goc'}
+    : appMode === 'review' ? {steps:['上传报告','审查结果'], current:rvStep, action:'gov'}
+    : appMode === 'report' ? {steps:STEPS, current:currentStep, action:'gor'} : null;
+  if (flow) {
+    items += flow.steps.map((label, index) => item(label, String(index + 1).padStart(2,'0'),
+      index < flow.current ? 'data-' + flow.action + '="' + index + '"' : '',
+      index === flow.current ? 'active' : index < flow.current ? 'done' : '')).join('');
   }
   el.innerHTML = items;
+  window.WorkspaceNavigation?.mountHome(el);
   el.querySelectorAll("[data-gor]").forEach(it=>{ it.onclick = ()=>{ currentStep = +it.dataset.gor; renderTOC(); renderSheet(); }; });
   el.querySelectorAll("[data-goc]").forEach(it=>{ it.onclick = ()=>{ scStep = +it.dataset.goc; renderTOC(); renderSheet(); }; });
   el.querySelectorAll("[data-calc-experience]").forEach(it=>{ it.onclick = ()=>{ if(typeof calcOpenExperienceLibrary==="function")calcOpenExperienceLibrary(); }; });
   el.querySelectorAll("[data-gov]").forEach(it=>{ it.onclick = ()=>{ rvStep = +it.dataset.gov; renderTOC(); renderSheet(); }; });
   el.querySelectorAll("[data-home]").forEach(it=>{
     it.onclick = ()=>{
-      if(it.dataset.home==="homeReportImport"){ appMode="reportimport"; renderTOC(); renderSheet(); return; }
+      if(it.dataset.home==="homeFieldDatabase"){ window.FeasibilityFieldsNavigation?.open(); return; }
       if(it.dataset.home==="homeInvestmentOS"){ openProjectsPanel(); return; }
       if(it.dataset.home==="homeProjectMap"){ openProjectCityMap(); return; }
       const card = document.getElementById(it.dataset.home); if(card) card.click();
@@ -123,19 +109,34 @@ function renderTOC(){
   el.querySelectorAll("[data-project-manager]").forEach(it=>{it.onclick=()=>openProjectsPanel();});
   el.querySelectorAll("[data-report-import]").forEach(it=>{it.onclick=()=>{appMode="reportimport";renderTOC();renderSheet();};});
 }
-function goHome(){ appMode=null; if(window.UiRouteState){try{sessionStorage.removeItem("studyreport:last-view:v1");history.replaceState(null,"",location.pathname+location.search);}catch(e){}} renderTOC(); renderSheet(); }
+function goHome(){ if(window.FeasibilityFieldsNavigation?.leave()===false)return false; appMode=null; if(window.UiRouteState){try{sessionStorage.removeItem("studyreport:last-view:v1");history.replaceState(null,"",location.pathname+location.search);}catch(e){}} renderTOC(); renderSheet(); }
 
+function openAiReportModulePage(){
+  if(appMode==="aireport")return;
+  appMode="aireport"; renderTOC(); renderSheet();
+}
 function renderSheet(){
+  if(window.FeasibilityFieldsNavigation?.beforeRender(appMode)===false)return false;
+  if(window.DatabaseCenterNavigation?.beforeRender(appMode)===false)return false;
+  if(appMode!=="aireport")window.GaibaoSectionDataUI?.leave?.();
   if(window.UiRouteState) window.UiRouteState.write();
   const sheet = document.getElementById("sheet");
   sheet.classList.toggle("personal-sheet",appMode==="personalKnowledge");
   sheet.classList.toggle("report-import-sheet",appMode==="reportimport");
   sheet.classList.toggle("ppt-sheet",appMode==="office" && typeof officeView!=="undefined" && officeView==="ppt");
-  if(window.HousingParticles) window.HousingParticles.destroy();
+  sheet.classList.toggle("field-database-sheet",appMode==="fieldDatabase");
+  sheet.classList.toggle("database-center-sheet",appMode==="databaseCenter");
+  for(const [id,active] of [["ubAiReport",appMode==="aireport"],["ubDatabaseCenter",appMode==="databaseCenter"||appMode==="fieldDatabase"]]){
+    const button=document.getElementById(id);
+    if(button){if(active)button.setAttribute("aria-current","page");else button.removeAttribute("aria-current");}
+  }
+  window.WorkspaceBayHome?.destroy();
+  if(appMode==="databaseCenter"){ mountAnchorNav();window.DatabaseCenterNavigation.mountPage(sheet);return; }
+  if(appMode==="fieldDatabase"){ if(window.FeasibilityFieldsNavigation)window.FeasibilityFieldsNavigation.mountPage(sheet);else sheet.textContent='项目数据库组件未加载，请刷新后重试。'; return; }
   if(typeof projectCanEdit==='function'&&!projectCanEdit()&&(appMode==='aireport'||appMode==='review'||appMode==='calc'||appMode===null&&currentStep>0)){
     renderProjectReadOnly(sheet);return;
   }
-  if(appMode===null){ sheet.innerHTML = stepHome(); bindEvents(); bindCalcEvents(); mountAnchorNav(); if(window.HousingParticles) window.HousingParticles.mount("housingHero"); return; }
+  if(appMode===null){ sheet.innerHTML = stepHome(); bindEvents(); bindCalcEvents(); mountAnchorNav(); window.WorkspaceBayHome?.mount(); return; }
   if(appMode==="reportimport"){ sheet.innerHTML='<div id="reportImportRoot"></div>'; mountAnchorNav(); if(window.ReportImportUI)window.ReportImportUI.mount(document.getElementById("reportImportRoot"));else sheet.textContent='原稿导入组件未加载，请刷新后重试。'; return; }
   if(appMode==="calc"){ sheet.innerHTML = renderCalcModule(); bindEvents(); bindCalcEvents(); mountAnchorNav(); return; }
   if(appMode==="review"){ sheet.innerHTML = renderReviewModule(); bindEvents(); bindReviewEvents(); mountAnchorNav(); return; }
@@ -199,21 +200,12 @@ function domainIcon(k){
 
 /* ================= 首页：两大功能分类 ================= */
 function stepHome(){
-  return '<div class="doc-eyebrow">HOME · 欢迎</div>'
-    +'<h1 class="doc-title">可研报告工坊</h1>'
-    +'<div class="step-desc">请从左侧选择要使用的功能模块：财务测算、可研智能审查、可研生成。</div>'
-    +'<section class="housing-hero" id="housingHero" aria-label="保障房数字化建设场景">'
-    +'<canvas aria-hidden="true"></canvas>'
-    +'<div class="housing-hero-head">'
-    +'<div class="housing-hero-copy"><span>SHENZHEN · HOUSING · DIGITAL</span><b>让每一组项目数据，汇聚成清晰的安居蓝图</b><small>城市蓝图正在生成　·　白箱测算　·　智能可研</small></div>'
-    +'<div class="housing-brand" aria-label="深安居 Shenzhen Public Housing">'
-    +'<svg viewBox="0 0 64 58" aria-hidden="true"><defs><linearGradient id="sajg" x1="0" x2="1"><stop stop-color="#1595D0"/><stop offset="1" stop-color="#70C4D7"/></linearGradient></defs><path fill="url(#sajg)" d="M8 28 32 5l24 23-8 8-16-15-16 15z"/><path fill="url(#sajg)" d="M2 39 22 21v27h8V35l2-3 2 3v13h8V21l20 18v17H40l-8-8-8 8H2z"/></svg>'
-    +'<div><b>深安居</b><span>SHENZHEN PUBLIC HOUSING</span></div>'
-    +'</div></div>'
-    +'</section>'
-    // 三个入口按钮仍然渲染(供左侧导航点击复用同一套逻辑)，但不在正文区展示为卡片
-    +'<div style="display:none;">'
-    +'<div class="domain-card" id="homeAiReport"></div>'
+  return (window.WorkspaceBayHome?.markup() || '<section id="housingHero"><h1>可研报告工坊</h1></section>')
+    +'<section class="workspace-shortcuts" aria-labelledby="workspace-actions-title"><h2 id="workspace-actions-title">常用功能</h2><div class="workspace-shortcut-grid">'
+    +'<button type="button" id="homeAiReport"><b>AI可研生成</b><small>从项目材料编制新报告</small></button>'
+    +'<button type="button" id="homeReportImport"><b>已有报告完善</b><small>导入原稿，审阅修改</small></button>'
+    +'<button type="button" id="homeDataCenter"><b>数据库中心</b><small>查看数据总览与来源</small></button></div></section>'
+    +'<div hidden>'
     +'<div class="domain-card" id="homeCalc"></div>'
     +'<div class="domain-card" id="homeReview"></div>'
     +'<div class="domain-card" id="homeReport"></div>'
@@ -255,6 +247,8 @@ function appSaveManualSection(info,html,before){
 function bindEvents(){
   if(window.ReportEvidenceGraph?.bindDetails)ReportEvidenceGraph.bindDetails(document.getElementById('sheet'));
   const s = id=>document.getElementById(id);
+  if(s("homeReportImport")) s("homeReportImport").onclick=()=>{ appMode="reportimport"; renderTOC(); renderSheet(); };
+  if(s("homeDataCenter")) s("homeDataCenter").onclick=()=>window.DatabaseCenterNavigation?.open();
   document.querySelectorAll(".domain-card").forEach(card=>{
     card.onclick = ()=>{ loadDomain(card.dataset.key); renderSheet(); };
   });

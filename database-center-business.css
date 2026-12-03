@@ -1,0 +1,29 @@
+.database-center .dc-business { min-width: 0; }
+.database-center .bm-scope { display:flex; align-items:end; flex-wrap:wrap; gap:16px; margin:10px 0 18px; }
+.database-center .bm-scope label { min-width:180px; flex:1; max-width:480px; }
+.database-center .bm-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:14px 0; }
+.database-center .dc-business label { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--dc-muted,#586d7f); }
+.database-center .dc-business form { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; padding:16px; background:#f5f8fb; border:1px solid var(--dc-line,#d8e4ec); border-radius:5px; }
+.database-center .dc-business form .bm-tools { align-self:end; margin:0; }
+.database-center .dc-business input,.database-center .dc-business select,.database-center .dc-business textarea { width:100%; min-width:0; box-sizing:border-box; font:inherit; border:1px solid #bdcfdc; padding:8px 10px; border-radius:4px; background:white; color:#203e54; }
+.database-center .dc-business input:not([type="checkbox"]),.database-center .dc-business select { height:38px; padding:6px 10px; line-height:24px; }
+.database-center .dc-business .bm-check { flex-direction:row; align-items:center; }
+.database-center .bm-check input { width:auto; }
+.database-center .bm-object { margin:0; padding:12px; border:1px solid #b8cfdf; border-radius:4px; min-width:0; display:grid; gap:12px; }
+.database-center .bm-object legend { color:#205c85; font-size:14px; }
+.database-center .dc-business textarea { resize:vertical; min-height:150px; white-space:pre; }
+.database-center .dc-business td { white-space:normal; overflow-wrap:anywhere; min-width:80px; max-width:400px; vertical-align:top; }
+.database-center .dc-business td small { display:block; margin-top:5px; color:var(--dc-muted,#63788b); }
+.database-center .dc-business table[aria-label="业务记录"] td:nth-child(3) { white-space:nowrap; }
+.database-center .dc-business td button { margin:2px; }
+.database-center .dc-business pre { font:13px/1.6 monospace; white-space:pre-wrap; max-width:700px; }
+.database-center .dc-business button:disabled { opacity:.5; cursor:not-allowed; }
+.database-center .dc-business details { margin:16px 0; padding:12px; background:#f5f8fb; }
+.database-center .dc-business summary { cursor:pointer; }
+.database-center .bm-values { margin:0; min-width:260px; max-width:700px; font-size:14px; }
+.database-center .bm-values > div { display:grid; grid-template-columns:135px minmax(120px,1fr); gap:12px; padding:5px 0; border-bottom:1px solid #edf2f6; }
+.database-center .bm-values dt { color:#617386; }
+.database-center .bm-values dd { margin:0; }
+.database-center .bm-old { color:#7c8b98; text-decoration:line-through; }
+.database-center .dc-business input[readonly] { background:#edf3f7; color:#586d7f; }
+@media(max-width:700px){.database-center .dc-business form{grid-template-columns:1fr;}.database-center .bm-scope label{max-width:none;width:100%;}}

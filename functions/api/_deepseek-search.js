@@ -36,7 +36,7 @@ export async function deepseekMessagesSearch(env, query, options={}) {
       headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01'},
       body:JSON.stringify({model:env.DEEPSEEK_WEB_SEARCH_MODEL||env.DEEPSEEK_MODEL||env.LLM_MODEL||'deepseek-v4-flash',max_tokens:4096,
         messages:[{role:'user',content:'Perform a web search for: '+query+'\n只执行一次搜索，不追加检索。'+scope+'返回匹配网页，禁止推测网址或价格。'+(rental?'对命中网页使用真实搜索引用，摘录小区名称、报价和面积；原文没有的字段留空。小区主页也可作为继续取证入口。不得把周边推荐楼盘的价格当作目标小区价格。':'')}],
-        tools:[{type:'web_search_20250305',name:'web_search',max_uses:2}]})
+        tools:[{type:'web_search_20250305',name:'web_search',max_uses:options.maxToolUses===1?1:2}]})
     });
     if (!response.ok) throw new Error('DeepSeek 联网请求失败（HTTP '+response.status+'）');
     return deepseekSearchRows(await response.json());

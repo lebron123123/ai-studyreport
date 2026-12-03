@@ -184,5 +184,6 @@ export async function onRequestPost(context){
       }
     }catch(e){}
   }
-  return json({ok:true, location: loc, pois: result});
+  const observedAt = Object.values(result).some(items=>items.length) ? new Date().toISOString() : undefined;
+  return json({ok:true, location: loc, pois: result, observedAt});
 }
