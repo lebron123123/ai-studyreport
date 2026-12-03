@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createD1Shim} from '../local-server/d1-shim.js';
-import {testDatabaseUrl} from '../scripts/require-test-database.mjs';
+import {lockSharedRentalFixtures,testDatabaseUrl} from '../scripts/require-test-database.mjs';
 import {signToken} from '../functions/api/_auth.js';
 import {createResearch} from '../functions/api/_research-store.js';
 import {saveFields} from '../functions/api/_feasibility-field-store.js';
@@ -59,7 +59,9 @@ test('数据库总览只统计当前账号可读的实有记录，业务按原�
     ]});
     return identity;
   };
+  let unlockRentalFixtures;
   try {
+    unlockRentalFixtures=await lockSharedRentalFixtures(target);
     await call({action:'overview'},{actor:0,status:401});
     await call({action:'overview'},{settings:{...env,RESEARCH_IDENTITY_ENABLED:'0'},status:503});
     for(const actor of [viewer,researchOnly,stranger]) await signToken(env,actor,'center-overview-test');
@@ -204,7 +206,8 @@ test('数据库总览只统计当前账号可读的实有记录，业务按原�
     try {
       for(const id of sharedObservationIds) await put('DELETE FROM map_rental_observations WHERE id=?',id);
     } finally {
-      await db._close();
+      try {await db._close();}
+      finally {await unlockRentalFixtures?.();}
     }
   }
 });

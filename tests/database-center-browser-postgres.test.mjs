@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
-import {testDatabaseUrl} from '../scripts/require-test-database.mjs';
+import {lockSharedRentalFixtures,testDatabaseUrl} from '../scripts/require-test-database.mjs';
 import {createD1Shim} from '../local-server/d1-shim.js';
 import {publicStaticPath} from '../local-server/static-policy.js';
 import {signToken} from '../functions/api/_auth.js';
@@ -185,12 +185,22 @@ test('整站数据库中心总览、下钻、刷新、房源采用与来源研�
   app.use('/*',async(c,next)=>publicStaticPath(c.req.path)?next():c.text('Not found',404));
   app.use('/*',serveStatic({root:'.'}));
   const server=serve({fetch:app.fetch,hostname:'127.0.0.1',port:0});
-  let browser;
+  const visibleObservationIds=[];
+  let browser,unlockRentalFixtures;
   t.after(async()=>{
-    await browser?.close();
-    await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
-    await db._close();
+    try {
+      await browser?.close();
+      await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
+      for(const id of visibleObservationIds) {
+        await db.prepare('DELETE FROM map_rental_observations WHERE id=?').bind(id).run();
+      }
+    } finally {
+      try {await db._close();}
+      finally {await unlockRentalFixtures?.();}
+    }
   });
+  // The overview API test also inserts chart-visible observations into this isolated database.
+  unlockRentalFixtures=await lockSharedRentalFixtures(target);
   if(!server.listening)await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const owner=(await db.prepare('INSERT INTO users(username,pass_hash,salt,created_at) VALUES(?,?,?,?) RETURNING id').bind(name,'disabled','disabled',Date.now()).first()).id;
@@ -525,9 +535,9 @@ test('整站数据库中心总览、下钻、刷新、房源采用与来源研�
   await captureBusiness('07-业务数据在标准字段中可查询.png',1250);
   // These two fixtures intentionally exercise the visible chart in the isolated database only.
   for(const date of ['2025-03-01','2025-03-07']) {
-    await saveRentalObservation(db,{url:sampleUrl+'/overview/'+date,title:'图表验收 [系统测试] 竞品报价',
+    visibleObservationIds.push(await saveRentalObservation(db,{url:sampleUrl+'/overview/'+date,title:'图表验收 [系统测试] 竞品报价',
       community:'图表验收 [系统测试] 房源',monthlyRent:4800,area:60,kind:'residential',district:'南山区',
-      street:'粤海街道',point:[113.94,22.52],observedAt:Date.parse(date+'T08:00:00Z'),status:'candidate'});
+      street:'粤海街道',point:[113.94,22.52],observedAt:Date.parse(date+'T08:00:00Z'),status:'candidate'}));
   }
   await button('数据总览').click();
   const trend=center.getByRole('img',{name:'按日查看共享租金样本数量'});
