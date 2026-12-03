@@ -2,7 +2,7 @@
 (function(root){
   "use strict";
   const KEY="studyreport:last-view:v1";
-  const MODES=new Set([null,"report","calc","review","office","aireport","reportimport","collaboration","personalKnowledge","analysis"]);
+  const MODES=new Set([null,"report","calc","review","office","aireport","reportimport","fieldDatabase","databaseCenter","collaboration","personalKnowledge","analysis"]);
   const OFFICE_VIEWS=new Set(["chat","ppt","assets"]);
   function projectRoute(hash){const route=root.ProjectWorkspaceUI&&root.ProjectWorkspaceUI.parseRoute(hash==null?location.hash:hash);return route?{projectId:route.projectId,projectView:route.view}:null;}
   function hashState(){const pr=projectRoute();if(pr)return pr;const raw=String(location.hash||"").replace(/^#\/?/,"");if(!raw)return{};const parts=raw.split("/").map(decodeURIComponent);const mode=parts[0]||null;return{mode:MODES.has(mode)?mode:null,officeView:OFFICE_VIEWS.has(parts[1])?parts[1]:"chat"};}
@@ -29,8 +29,8 @@
     return saved;
   }
   const saved=restore(),oldRender=root.renderSheet,oldHome=root.goHome,oldRestoreDraft=root.restoreDraft;
-  root.renderSheet=function(){const out=oldRender.apply(this,arguments);write();return out;};
-  root.goHome=function(){try{sessionStorage.removeItem(KEY);history.replaceState(null,"",location.pathname+location.search);}catch(_){}return oldHome.apply(this,arguments);};
+  root.renderSheet=function(){const out=oldRender.apply(this,arguments);if(out!==false)write();return out;};
+  root.goHome=function(){if(root.FeasibilityFieldsNavigation?.leave()===false)return false;try{sessionStorage.removeItem(KEY);history.replaceState(null,"",location.pathname+location.search);}catch(_){}return oldHome.apply(this,arguments);};
   if(typeof oldRestoreDraft==="function")root.restoreDraft=function(data,options){
     const result=oldRestoreDraft.apply(this,arguments);
     if(options&&options.openHome){restore();root.renderTOC();root.renderSheet();}

@@ -6,6 +6,8 @@ import { validateSelection } from "./_project-sensitivity-selection.js";
 
 import { adaptEnv } from "./_adapters.js";
 import { configTrigger,recordReviewEvent } from "./_paramreview.js";
+import { activeOn, applyPublishedCoefficient } from "./_calc-coefficients.js";
+export { activeOn } from "./_calc-coefficients.js";
 const KEYS = ["gaibao","rent","sale","invest","schedule","metrics","score","examples","airules","calclogic","sensitivity","calcstd","paramrules","paramdefaults"];
 function isAdmin(env, user){
   const admins = (env.ADMIN_USERS || "").split(",").map(s=>s.trim()).filter(Boolean);
@@ -17,7 +19,6 @@ function passOk(env, request){
   return request.headers.get("x-admin-pass") === env.ADMIN_PASS;
 }
 function parseJson(v,fallback){try{return JSON.parse(v||"");}catch(e){return fallback;}}
-export function activeOn(data,today){return (!data.effectiveDate||data.effectiveDate<=today)&&(!data.expiryDate||data.expiryDate>=today);}
 
 
 export async function onRequestGet(context){
@@ -34,7 +35,7 @@ export async function onRequestGet(context){
   try{
     const q=await env.DB.prepare("SELECT calc_type,param_key,published_data,published_version FROM param_governance WHERE status='published'").all(),today=new Date().toISOString().slice(0,10);
     out.paramdefaults=out.paramdefaults||{};out.paramrules=out.paramrules||{};
-    for(const x of q.results||[]){const d=parseJson(x.published_data,{}),active=activeOn(d,today);if(x.calc_type.startsWith("coeff_")){const type=x.calc_type.slice(6);out[type]=out[type]||{};delete out[type][x.param_key];if(active&&d.hasExpertOverride&&!d.derived&&d.input!==false)out[type][x.param_key]=d.expertValue;continue;}
+    for(const x of q.results||[]){const d=parseJson(x.published_data,{}),active=activeOn(d,today);if(x.calc_type.startsWith("coeff_")){const type=x.calc_type.slice(6);out[type]=out[type]||{};applyPublishedCoefficient(out[type],x.param_key,d,today);continue;}
       const type=x.calc_type;out.paramdefaults[type]=out.paramdefaults[type]||{};delete out.paramdefaults[type][x.param_key];if(active&&d.hasExpertOverride&&!d.derived&&d.input!==false)out.paramdefaults[type][x.param_key]=d.expertValue;
       const list=Array.isArray(out.paramrules[type])?out.paramrules[type].filter(r=>r&&r.key!==x.param_key):[];if(active&&(d.ruleValue!==null||d.min!==null||d.max!==null||d.basis||d.evidenceRefs&&d.evidenceRefs.length||d.enabled))list.push({key:d.key,label:d.label,value:d.ruleValue,min:d.min,max:d.max,region:d.region,projectType:d.projectType,basis:d.basis,evidenceRefs:d.evidenceRefs,effectiveDate:d.effectiveDate,expiryDate:d.expiryDate,enabled:d.enabled,manualRequired:d.manualRequired,role:d.role,sourcePolicy:d.sourcePolicy,volatility:d.volatility,confirmation:d.confirmation,impactLevel:d.impactLevel,version:Number(x.published_version)||1});out.paramrules[type]=list;
     }

@@ -37,8 +37,9 @@ async function access(db,userId,researchId,write=false,lock=false){
  if(write&&role==='viewer')fail(403,'当前研究为只读');
  return {study,role};
 }
-async function round(db,researchId,runId){
- const row=await first(db,'SELECT * FROM research_runs WHERE research_id=? AND id=?',id(researchId),id(runId));
+async function round(db,researchId,runId,metadataOnly=false){
+ const columns=metadataOnly?'id,research_id,version,epoch,ordinal,status':'*';
+ const row=await first(db,'SELECT '+columns+' FROM research_runs WHERE research_id=? AND id=?',id(researchId),id(runId));
  if(!row)fail(404,'轮次不存在或不属于当前研究');
  return row;
 }
@@ -46,18 +47,19 @@ const writable=(study,row,input)=>{
  if(study.status!=='active'||row.status!=='active')fail(409,'研究或轮次已停用，旧任务不能写入');
  if(!Number.isSafeInteger(input.epoch)||input.epoch!==Number(row.epoch))fail(409,'轮次已变更，请重新打开');
 };
-const view=async(db,row)=>({researchId:row.research_id,runId:row.id,version:Number(row.version),epoch:Number(row.epoch),ordinal:Number(row.ordinal),status:row.status,state:await readStoredState(db,row),storedObjects:storedObjectIds(row)});
+const runMetadata=row=>({researchId:row.research_id,runId:row.id,version:Number(row.version),epoch:Number(row.epoch),ordinal:Number(row.ordinal),status:row.status});
+const view=async(db,row)=>({...runMetadata(row),state:await readStoredState(db,row),storedObjects:storedObjectIds(row)});
 
 // Execute inside the caller's transaction (including a worker lease transaction).
 // The study lock fences restart/abandon/revoke until the consumer has committed.
 // Never trust a userId carried in a browser token; use the authenticated actor.
-export async function authorizeResearchTask(db,userId,input,{checkVersion=true}={}){
+export async function authorizeResearchTask(db,userId,input,{checkVersion=true,metadataOnly=false}={}){
  expectedActor(userId,input);
  const {study,role}=await access(db,userId,input?.researchId,true,true);
- const row=await round(db,study.id,input.runId);
+ const row=await round(db,study.id,input.runId,metadataOnly);
  writable(study,row,input);
  if(checkVersion&&(!Number.isSafeInteger(input.expectedVersion)||Number(row.version)!==input.expectedVersion))fail(409,'研究输入已有更新，请重新发起任务');
- return {study,role,run:await view(db,row)};
+ return {study,role,run:metadataOnly?runMetadata(row):await view(db,row)};
 }
 
 export async function createResearch(db,userId,input){
@@ -89,9 +91,9 @@ export async function readResearch(db,userId,researchId,runId,{metadataOnly=fals
   let selected=runId;
   if(!selected)selected=(await first(d,'SELECT run_id FROM research_selections WHERE research_id=? AND user_id=?',researchId,userId))?.run_id;
   if(!selected)selected=(await first(d,'SELECT id FROM research_runs WHERE research_id=? ORDER BY ordinal DESC LIMIT 1',researchId))?.id;
-  const row=await round(d,researchId,selected);
+  const row=await round(d,researchId,selected,metadataOnly);
   const active=await first(d,'SELECT run_id,version FROM research_shared_active WHERE research_id=?',researchId);
-  const resultRun=metadataOnly?{researchId:row.research_id,runId:row.id,version:Number(row.version),epoch:Number(row.epoch),status:row.status,ordinal:Number(row.ordinal)}:await view(d,row);
+  const resultRun=metadataOnly?runMetadata(row):await view(d,row);
   return {userId,study:{researchId:study.id,title:study.title,visibility:study.visibility,formalProjectId:study.formal_project_id,status:study.status,version:Number(study.version),role},run:resultRun,sharedActive:active||null};
  });
 }
@@ -106,6 +108,27 @@ export async function readResearchSlice(db,userId,input){
   if(Number(row.version)!==input.expectedVersion||Number(row.epoch)!==input.epoch)fail(409,'研究版本已变化，请重新读取；未覆盖当前内容');
   const slice=await readStoredSlice(d,row,input.path);
   return {storageView:'research-slice-v1',researchId:row.research_id,runId:row.id,version:Number(row.version),epoch:Number(row.epoch),path:input.path,...slice};
+ });
+}
+
+export async function readResearchCalculation(db,userId,input){
+ expectedActor(userId,input);
+ if(!Number.isSafeInteger(input.epoch)||input.epoch<1||!Number.isSafeInteger(input.snapshotVersion)||input.snapshotVersion<1||
+    typeof input.snapshotId!=='string'||!input.snapshotId.trim()||input.snapshotId.length>200)fail(400,'测算快照标识无效');
+ return tx(db,async d=>{
+  const {study}=await access(d,userId,input.researchId);
+  const row=await round(d,study.id,input.runId);
+  const epoch=Number(row.epoch);
+  if(epoch!==input.epoch)fail(409,'研究轮次已变更，请重新核对测算');
+  let snapshot=null;
+  const path=['draft','workflow'];
+  const current=await readStoredSlice(d,row,[...path,'currentCalcSnapshotId']);
+  if(current.value===input.snapshotId){
+   const saved=await readStoredSlice(d,row,[...path,'calcSnapshots']);
+   const matches=Array.isArray(saved.value)?saved.value.filter(item=>item?.id===current.value):[];
+   if(matches.length===1&&matches[0].version===input.snapshotVersion)snapshot=matches[0];
+  }
+  return {userId,researchId:study.id,runId:row.id,epoch,formalProjectId:study.formal_project_id,snapshot};
  });
 }
 

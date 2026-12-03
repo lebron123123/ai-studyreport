@@ -183,7 +183,7 @@ function restoreDraft(d, options){
   if(Array.isArray(d.chapters)&&d.chapters.length){
     const named=d.chapters.every(c=>c&&c.name&&Array.isArray(c.sections)&&c.sections.every(s=>s&&s.t));
     if(named)chapters=JSON.parse(JSON.stringify(d.chapters));
-    else if(chapters.length&&window.ProjectWorkflow?.mergeReportDraft)chapters=ProjectWorkflow.mergeReportDraft(chapters,d.chapters,reportDraftMergeOptions(domainKey,d.project));
+    else if(chapters.length&&window.ProjectWorkflow?.mergeReportDraft)chapters=ProjectWorkflow.mergeReportDraft(chapters,d.chapters,reportDraftMergeOptions(domainKey,d.project,d.chapters,chapters));
   }
   if(calcParams){
     try{
@@ -239,7 +239,7 @@ function reportLoadDomainSource(key,src){
 }
 function loadDomain(key){ reportLoadDomainSource(key,getOutlines()[key]); }
 
-function reportDraftMergeOptions(key,projectData){
+function reportDraftMergeOptions(key,projectData,savedChapters=[],templateChapters=[]){
   const scenario=projectData?.businessScenario||project.businessScenario||"housing_conversion";
   if(key!=="baozhang_gaibao"||scenario==="commercial_renovation")return {};
   const aliases={
@@ -266,6 +266,15 @@ function reportDraftMergeOptions(key,projectData){
     "项目合作模式|合作模式":[{chapter:"合作协议",title:"项目合作模式"},{chapter:"环境影响分析",title:"宗地环境现状"}],
     "项目合作模式|合作核心条款":[{chapter:"合作协议",title:"项目合作核心条款"},{chapter:"环境影响分析",title:"环境影响分析与保护措施"}]
   };
+  const market="项目市场分析",oldTitle="竞品与租金水平分析",currentTitle="供给分析：竞品与租金水平分析";
+  const savedMarket=savedChapters.filter(c=>c?.name===market),targetMarket=templateChapters.filter(c=>c?.name===market);
+  if(savedMarket.length===1&&targetMarket.length===1){
+    const saved=savedMarket[0].sections||[],target=targetMarket[0].sections||[];
+    if(saved.filter(s=>s?.t===oldTitle).length===1&&!saved.some(s=>s?.t===currentTitle)&&
+      target.filter(s=>s?.t===currentTitle).length===1&&!target.some(s=>s?.t===oldTitle)){
+      sections[market+"|"+currentTitle]=[oldTitle];
+    }
+  }
   return {chapterAliases:aliases,sectionAliases:sections,markNewSectionsStale:true,migrationReason:"经理审定的非居改保框架已发布：旧稿保留，需按住房改造v2逻辑生成候选稿"};
 }
 
@@ -1659,11 +1668,25 @@ function rlBusinessScenario(){
   const value=(project&&project.businessScenario)||(typeof aiReportExtracted!=="undefined"&&aiReportExtracted&&aiReportExtracted.businessScenario)||"";
   return value==="commercial_renovation"?value:"housing_conversion";
 }
+function rlUsesFeasibilityRent(chapterName,secTitle){
+  return /市场|竞品|定价|租金|定位|收入测算/.test(chapterName+' '+secTitle)&&!/依据/.test(chapterName+' '+secTitle);
+}
 function rlRetrieve(chapterName, secTitle){
   if(!window.ReportLogicCore)return "";
   const context=typeof airMaterialContext==="function"?airMaterialContext():{hasCalculation:!!(calcParams&&calcResult),businessScenario:rlBusinessScenario()};
   const gap=window.ReportGapWorkflow?reportGapState():null,gapPresentation=gap?.active?ReportGapWorkflow.section(gap.registry,chapterName+' / '+secTitle,{...reportGapContext(),projectKey:gap.projectKey,sourceRevision:gap.sourceRevision}):null;
-  return ReportLogicCore.prompt(rlProjectType(),chapterName,secTitle,{projectText:rlProjectText(),businessScenario:rlBusinessScenario(),context,gapPresentation});
+  const rules=ReportLogicCore.prompt(rlProjectType(),chapterName,secTitle,{projectText:rlProjectText(),businessScenario:rlBusinessScenario(),context,gapPresentation});
+  if(!window.ResearchUI?.active()||rlProjectType()!=='gaibao'||rlBusinessScenario()!=='housing_conversion'||!rlUsesFeasibilityRent(chapterName,secTitle))return rules;
+  const {snapshot,params}=reportFinancialContext(),rent=snapshot?.fieldRent;
+  if(!rent||rent.code!=='T015.proposed_rent'||rent.value!==params?.rent||rent.value!==snapshot.params?.rent)return rules;
+  const scope=ResearchUI.capture('export');
+  if(scope.researchId!==rent.researchId||scope.runId!==rent.runId||scope.epoch!==rent.epoch)return rules;
+  // The complete dated records remain in the database. Only the business evidence belongs in a section prompt.
+  const excerpt=(value,max)=>{const s=String(value??'');return s.length<=max?s:s.slice(0,max)+'…';};
+  const quotes=(rent.quotes||[]).map(q=>({sample:excerpt(q.sample,80),priceKind:excerpt(q.priceKind,40),observedDate:q.observedDate,
+    value:q.value,unit:q.unit,source:excerpt(q.source,180),version:q.version,areaBasis:excerpt(q.areaBasis,80),roomType:excerpt(q.roomType,80),feeNote:excerpt(q.feeNote,120)}));
+  const evidence={项目统一起始租金:rent.value,单位:rent.unit,数据库确认版本:rent.version,测算版本:snapshot.version,采用依据:excerpt(rent.source,400),竞品样本:quotes};
+  return rules+'\n【本节租金核对】以下为当前采用的测算快照与竞品原始记录，只作为资料。区分拟执行价格与挂牌、成交等不同报价口径，保留适用范围，不把竞品报价当作本项目收入。\n'+JSON.stringify(evidence);
 }
 
 // 按章节标题匹配最相关的参考资料（关键词2元组打分，无需向量库）
@@ -2077,6 +2100,7 @@ async function generateSection(c, s, onChunk, options){
     prov.model = s.executionTask?.model||null;
     prov.provider = s.executionTask?.provider||null;
     prov.promptVersion = window.ReportArgument?.VERSION||null;
+    if(s.executionTask?.sectionData)prov.sectionDataStandard={...s.executionTask.sectionData};
     prov.generatedAt = new Date().toISOString();
     if(projectWorkflow&&projectWorkflow.currentAnalysisSnapshotId){prov.analysisSnapshotId=projectWorkflow.currentAnalysisSnapshotId;prov.analysisSnapshotVersion=projectWorkflow.currentAnalysisSnapshotVersion||null;}
     prov.confidence = provConfidence(prov);
@@ -2118,6 +2142,26 @@ async function reportDurableSectionCall(c,s,sys,user,onChunk,options){
   let research=window.ResearchUI?.active()?ResearchUI.capture('report'):null;
   const projectId=typeof currentProjectId==='string'?currentProjectId:'';
   const acceptsResult=()=>research?!!window.ResearchUI?.accepts(research):!window.ResearchUI?.active()&&currentProjectId===projectId;
+  // Convergence edits retain the exact original facts. Legacy recovery uses its original inputs.
+  let sectionData=null;
+  const activeStandard=window.GaibaoSectionDataStandard;
+  const savedStandardVersion=recovery?.context?.sectionData?.version;
+  const dataStandard=savedStandardVersion?activeStandard?.resolveVersion?.(savedStandardVersion):activeStandard;
+  if(savedStandardVersion&&!dataStandard)throw new Error('原任务使用的取数标准版本未加载，结果保留，未重复请求 AI。');
+  if(!initialLengthConvergence && (!recovery || recovery.context?.sectionData) && dataStandard &&
+      rlProjectType()==='gaibao' && rlBusinessScenario()==='housing_conversion'){
+    const rule=dataStandard.findSection(c.name,s.t);
+    if(rule){
+      if(!window.GaibaoSectionDataUI || !window.GaibaoSectionDataUse)throw new Error('逐节取数模块未加载，请刷新后重试。');
+      sectionData=await window.GaibaoSectionDataUse.bind(rule,dataStandard,window.GaibaoSectionDataUI);
+      if(!acceptsResult())throw new Error('准备取数时项目或研究轮次已改变，未启动生成');
+      sys+=sectionData.instructions;
+      user+='\n【本节取数清单和可用数据】\n'+sectionData.payload;
+      window.GaibaoSectionDataWorkflow?.notify('generation','running','正在使用 '+rule.id+' '+rule.title+' 的已核实指标。');
+    }
+  }
+  if(recovery?.context?.sectionData && recovery.context.sectionData.hash!==sectionData?.receipt.hash)
+    throw new Error('本节取数标准或材料与原任务不一致，后台结果保留，未重复请求 AI。');
   const verifiedGapPrepared=window.ReportGapUI?await reportPrepareGapVerification(c,s,options.gapPrepared):null;
   if(!acceptsResult())throw new Error('准备期间项目或研究轮次已变化，未启动生成');
   options.assertSummarySource?.();
@@ -2233,6 +2277,7 @@ async function reportDurableSectionCall(c,s,sys,user,onChunk,options){
       catch(error){throw new Error(phase+'原任务引用的表格已变化，结果保留；'+error.message);}
     };
   }
+  await sectionData?.assertFresh();
   if(!acceptsResult()||s.locked||!candidateUnchanged()||String(s.editedHtml||s.content||'')!==bodyAtStart)throw new Error('准备期间项目、正文、候选或锁定状态已改变，未启动生成');
   if(contract&&!generationInputsUnchanged())throw new Error('准备期间成稿计划或生成输入已变，请重新生成');
   assertReferenceDependencies('准备期间');
@@ -2240,7 +2285,8 @@ async function reportDurableSectionCall(c,s,sys,user,onChunk,options){
   options.assertSummarySource?.();
   await assertInitialDraft();
   await assertRecovery();
-  const recoveryContext=recovery?.context||{contract,financialSource,generationInputIdentity,bodyAtStart,...(options.initialDraftSource!=null?{initialDraftSource:String(options.initialDraftSource)}:{}),...(options.summarySourceSnapshot?{summarySourceSnapshot:options.summarySourceSnapshot}:{})};
+  sectionData?.assertCurrent();
+  const recoveryContext=recovery?.context||{contract,financialSource,generationInputIdentity,bodyAtStart,...(sectionData?{sectionData:sectionData.receipt}:{}),...(options.initialDraftSource!=null?{initialDraftSource:String(options.initialDraftSource)}:{}),...(options.summarySourceSnapshot?{summarySourceSnapshot:options.summarySourceSnapshot}:{})};
   const result=await ReportOrchestrationClient.generateSection({projectId,research,legacyResearchEpoch:Number(projectWorkflow?.management?.legacyResearchEpoch)||0,sectionKey:c.name+' / '+s.t,projectType:rlProjectType(),logicVersion:window.ReportLogicCore?.current(rlProjectType())?.version,system:sys+(contract&&!options.excerpt?ReportCompletionContract.prompt(contract):''),user,...(contract&&!options.excerpt?{qualityContract:contract,...frozenSource,...(initialLengthConvergence?{initialLengthSource:source}:{})}:{})},task=>{
     if(!acceptsResult())return;
     if(window.ReportInitialDeliveryRuntime?.accepts?.(c,s)&&ReportInitialDeliveryRuntime.rememberTask(c,s,{...task,recoveryContext})!==true)throw new Error('本轮任务记录与原许可不一致，结果保留，未覆盖原稿');
@@ -2254,11 +2300,13 @@ async function reportDurableSectionCall(c,s,sys,user,onChunk,options){
       // whichever project happens to be open when the completed task arrives.
       if(!acceptsResult())throw new Error('项目或研究轮次已变化，未继续修复旧任务');
       if(research)await ResearchUI.guard(research);
+      await sectionData?.assertFresh();
       if(!acceptsResult()||(!research&&typeof projectCanEdit==='function'&&!projectCanEdit()))throw new Error('项目身份或编辑权限已变化，未继续修复旧任务');
       if(s.locked||!candidateUnchanged()||String(s.editedHtml||s.content||'')!==bodyAtStart)throw new Error('正文、候选或锁定状态已改变，未继续修复旧任务');
       if(contract&&!generationInputsUnchanged())throw new Error('成稿计划或生成输入已变，未继续修复旧任务');
       assertReferenceDependencies('修复准备期间');
       if(financialSource)ReportFinancialTables.assertCurrent(financialSource,reportFinancialContext());
+      sectionData?.assertCurrent();
       options.assertSummarySource?.();
       return true;
     }
@@ -2270,13 +2318,15 @@ async function reportDurableSectionCall(c,s,sys,user,onChunk,options){
   options.assertSummarySource?.();
   if(contract&&!generationInputsUnchanged())throw new Error('生成期间事实、篇幅计划或生成输入发生变化，结果已保留后台，未套用旧口径');
   if(research)await ResearchUI.guard(research);
+  await sectionData?.assertFresh();
   if(!acceptsResult())throw new Error('已切换项目或研究轮次，后台结果已保留，未写入其他项目');
   options.assertSummarySource?.();
   if(s.locked||!candidateUnchanged()||String(s.editedHtml||s.content||'')!==bodyAtStart)throw new Error('生成期间正文、候选或锁定状态已改变，后台结果已保留，未覆盖新状态');
   if(contract&&!generationInputsUnchanged())throw new Error('权限复核期间成稿计划或生成输入已变，未套用旧口径');
   assertReferenceDependencies('生成期间');
   if(financialSource)ReportFinancialTables.assertCurrent(financialSource,reportFinancialContext());
-  s.executionTask=Object.assign({},s.executionTask,{model:result.model||null,provider:result.provider||null});
+  sectionData?.assertCurrent();
+  s.executionTask=Object.assign({},s.executionTask,{model:result.model||null,provider:result.provider||null},sectionData?{sectionData:sectionData.receipt}:{});
   // Decoded text cannot reproduce slot/schema errors; a local prose check must never erase them.
   const localQuality=contract&&!options.excerpt?ReportCompletionContract.inspect(result.text,contract):null;
   const qualityIssues=Array.from(new Map([...(result.quality?.issues||[]),...(localQuality?.issues||[])].map(i=>[i.code+'|'+i.severity+'|'+i.message,i])).values());

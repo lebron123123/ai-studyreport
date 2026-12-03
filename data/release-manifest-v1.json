@@ -72,9 +72,9 @@
     }
   },
   "migrations": {
-    "count": 38,
-    "latest": "0038_calc_experience_workspaces.sql",
-    "orderedListSha256": "c4b041c4a634688adcceb01def78344f5440c5c7e5fe1779ab5243889369e34f"
+    "count": 44,
+    "latest": "0044_data_center_business_records.sql",
+    "orderedListSha256": "8ed900d2e95dc047d6ec4e834bff7950eb8b1aa3a0b1b71f389b9d0e7eee9fa7"
   },
   "capabilities": {
     "evidenceSigningGate": {

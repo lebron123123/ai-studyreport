@@ -47,6 +47,7 @@ let aiReportAgentRegistered = false;
 let aiReportParamsConfirmed = false; // 只表示本次AI可研会话已通过人工确认；不得复用其他测算模块的全局calcParams
 let aiReportMaterialTarget = null; // 当前项目材料上传要补到哪一条规则/哪个小节
 let aiReportBatchFiles = []; // 批量材料解析后的待确认映射，不确认不写入项目资料
+let aiReportBatchParseSeq = 0; // 晚到的旧批次不能替换当前待确认文件
 let aiReportCanEnhanceLogic = false; // 仅控制管理员增强入口显示；真正发布仍由服务端校验密码
 let aiReportLogicEnhanceState = null; // 当前逐项增强会话
 let aiReportLocationCandidates = []; // 地图候选必须由用户确认，禁止默认取第一条
@@ -54,7 +55,6 @@ let aiReportLocationConfirmed = null; // {name,district,address,location,query}
 let aiReportSiteSearches = []; // 最多6个分析点位的独立候选，任何一个都不默认选中
 let aiReportSiteLocations = []; // 已人工确认的主/次点位；主点位同时写回旧字段保持兼容
 let aiReportEntryContext = null; // 从项目库显式传入；只补旧会话空字段，不覆盖已有AI可研内容
-let aiReportMaterialAutoRetryStarted = false; // 每次页面会话最多自动重试一次，避免上游持续故障时刷新反复耗费请求
 let aiReportGenerationLockId = null; // 项目级生成锁；刷新/重复点击不得重复消耗模型
 let aiReportImpactedProgress = null; // 项目逻辑批量同步的即时进度；不持久化，避免刷新后误报仍在生成
 let aiReportStateRevision = 0; // AI会话保存序号；防止较慢的旧请求覆盖较新的完成状态
@@ -83,7 +83,7 @@ function airSwitchProjectSession(){
   aiReportCalculationMode='full';
   aiReportRestoreEpoch++;aiReportRestoreLoading=false;aiReportRestoreError="";
   aiReportStopFlag=true;aiReportChat=[];aiReportExtracted=null;aiReportSuggested=null;aiReportProgressMsg=null;aiReportPendingTasks=null;
-  aiReportHasDoc=false;aiReportDocVisible=false;aiReportDocZoom=100;aiReportChatCollapsed=false;aiReportOutlineCollapsed=false;aiReportDocFullscreen=false;aiReportPendingCalcChange=null;aiReportBusy=false;aiReportChatLoaded=false;aiReportParamsConfirmed=false;aiReportMaterialTarget=null;aiReportBatchFiles=[];aiReportLogicEnhanceState=null;aiReportLocationCandidates=[];aiReportLocationConfirmed=null;aiReportSiteSearches=[];aiReportSiteLocations=[];aiReportMaterialAutoRetryStarted=false;aiReportCollapsedCards={params:null,materials:null};
+  aiReportHasDoc=false;aiReportDocVisible=false;aiReportDocZoom=100;aiReportChatCollapsed=false;aiReportOutlineCollapsed=false;aiReportDocFullscreen=false;aiReportPendingCalcChange=null;aiReportBusy=false;aiReportChatLoaded=false;aiReportParamsConfirmed=false;aiReportMaterialTarget=null;aiReportBatchFiles=[];aiReportLogicEnhanceState=null;aiReportLocationCandidates=[];aiReportLocationConfirmed=null;aiReportSiteSearches=[];aiReportSiteLocations=[];aiReportCollapsedCards={params:null,materials:null};
   aiReportEntryContext=null;aiReportGenerationLockId=null;aiReportImpactedProgress=null;aiReportStateRevision=0;aiReportStateSaveInFlight=Promise.resolve();
 }
 function airSetProjectEntryContext(context){
@@ -92,30 +92,37 @@ function airSetProjectEntryContext(context){
 }
 
 function airDocPaneEmptyHtml(){
-  return '<div class="air-doc-empty-tip"><span class="ic">📄</span>报告预览会在这里出现——确认参数、开始测算后，AI撰写的每一节都会实时显示在这里，可随时点大纲跳转阅读，也可以点右上角收起。</div>';
+  return '<div class="air-doc-empty-tip">开始生成后，这里会逐节显示报告正文。</div>';
 }
 
 function renderAiReportModule(){
-  return '<div class="air-shell solo">'
+  const fieldVisibility=window.GaibaoSectionDataUI?.applicable()?'':'hidden';
+  return '<div class="air-workbench">'
+    +'<header class="air-workbench-header">'
+    +'<div class="air-workbench-top"><h1>AI可研生成</h1>'
+    +'<nav class="air-module-bar" aria-label="可研项目工具">'
+    +'<button type="button" class="air-checklist-button" data-module="sectionData" '+fieldVisibility+'>项目指标清单</button>'
+    +'<button type="button" data-module="materials">数据与材料</button>'
+    +'<button type="button" id="airOpenDoc" data-module="report" aria-controls="airDocPane" aria-expanded="false">报告预览</button>'
+    +'<details class="air-toolbar-menu" name="air-toolbar"><summary>项目工具</summary><div class="air-toolbar-popover air-project-tools">'
+    +'<button type="button" data-module="project">项目信息</button><button type="button" data-module="fieldDatabase">项目数据库</button>'
+    +'<button type="button" data-module="sources">所需数据来源</button><button type="button" data-module="search">联网搜索</button>'
+    +'<button type="button" data-module="params">关键参数</button><button type="button" data-module="calculation">财务测算</button>'
+    +'<button type="button" data-module="fieldFinance" '+fieldVisibility+'>字段带入财务</button><button type="button" data-module="map">项目地图</button>'
+    +'<button type="button" data-module="logic">可研逻辑</button><button type="button" data-module="word">下载当前阶段 Word</button>'
+    +'<button type="button" data-module="delivery">验收与运行保障</button></div></details>'
+    +'<details class="air-toolbar-menu air-research-menu" name="air-toolbar"><summary>研究管理</summary>'
+    +'<div class="air-toolbar-popover air-restart-row"><button type="button" class="btn ghost air-back-btn" id="airBackStepBtn">返回上一步</button><button type="button" class="btn ghost air-restart-btn" id="airRestartBtn">本项目重新开始</button></div></details>'
+    +'</nav></div><div id="airRestoreStatus" role="status" aria-live="polite"></div></header>'
+    +'<div class="air-shell solo">'
     +'<div class="air-chat-pane">'
-    +'<div class="air-restart-row"><button type="button" class="btn ghost air-back-btn" id="airBackStepBtn">← 返回上一步</button><button type="button" class="btn ghost air-restart-btn" id="airRestartBtn">本项目重新开始</button></div>'
-    +'<div class="doc-eyebrow">AI可研生成 · 对话式</div>'
-    +'<h1 class="doc-title">AI可研生成</h1>'
-    +'<div class="step-desc">可以先批量上传项目材料，也可以一句话描述项目；AI会抽取待确认信息、从历史案例库推荐一整套测算参数初值。'
-    +'可以选择<b>关键参数输入</b>快速核对推荐值，或选择<b>全量参数测算</b>进入财务测算界面，逐项调整并引用经验库。两种方式共用确定性引擎，AI不会替你编造IRR。'
-    +'开始测算后会弹出报告预览，实时显示AI正在撰写的内容，随时可以收起或展开。</div>'
-    +'<div class="air-module-bar"><span>项目工具：</span><button type="button" data-module="project">项目信息</button><button type="button" data-module="materials">数据与材料</button><button type="button" data-module="sources">所需数据来源</button><button type="button" data-module="params">关键参数</button><button type="button" data-module="calculation">财务测算</button><button type="button" data-module="map">项目地图</button><button type="button" data-module="search">联网搜索</button><button type="button" data-module="logic">可研逻辑</button><button type="button" data-module="report">报告查看/修订</button><button type="button" data-module="word">下载当前阶段 Word</button><button type="button" data-module="delivery">验收与运行保障</button></div>'
-    +'<div id="airRestoreStatus" role="status" aria-live="polite"></div>'
-    +airCalculationRouteHtml()
-    +'<div id="airMsgs" style="min-height:80px; margin-top:14px;"></div>'
-    +'<div id="airDocToggle" class="air-doc-toggle"></div>'
-    +'<div id="airChips"></div>'
+    +'<div class="air-conversation-scroll" id="airConversationScroll"><div id="airChips"></div>'+airCalculationRouteHtml()+'<div id="airMsgs"></div></div>'
     +'<div class="air-composer">'
-    +'<textarea id="airInput" class="air-textarea" rows="1" placeholder="描述项目地块、性质、大致情况…（Enter发送，Shift+Enter换行）"></textarea>'
+    +'<textarea id="airInput" class="air-textarea" rows="1" aria-label="输入项目描述或问题" placeholder="描述项目或继续提问（Enter发送，Shift+Enter换行）"></textarea>'
     +'<button class="btn" id="airSend">发送</button></div>'
     +'</div>'
     +'<div class="air-doc-pane empty" id="airDocPane">' + airDocPaneEmptyHtml() + '</div>'
-    +'</div>';
+    +'</div></div>';
 }
 
 /* 重新开始保留历史：新研究建立新轮次；旧可研先复制为独立研究，不清空正式项目。 */
@@ -160,7 +167,25 @@ function bindAiReportEvents(){
   if(s("airRestartBtn")) s("airRestartBtn").onclick = airRestartChat;
   if(s("airBackStepBtn")){s("airBackStepBtn").onclick = airBackStep;s("airBackStepBtn").disabled=airGenerationFlowLocked()||!(window.ProjectWorkflow&&ProjectWorkflow.previousAiReportStage(airCurrentStage()));}
   if(s("airSend")) s("airSend").onclick = aiReportSend;
-  document.querySelectorAll(".air-module-bar [data-module]").forEach(button=>button.onclick=()=>airOpenIndependentModule(button.dataset.module).catch(error=>alert("打开项目工具失败："+error.message)));
+  const toolbar=document.querySelector(".air-workbench-header");
+  if(toolbar&&!toolbar.__airBound){
+    toolbar.__airBound=true;
+    toolbar.onclick=event=>{
+      const button=event.target.closest(".air-module-bar [data-module]");
+      if(!button||button.disabled)return;
+      const menu=button.closest("details");
+      if(menu){menu.open=false;menu.querySelector("summary").focus({preventScroll:true});}
+      airOpenIndependentModule(button.dataset.module).catch(error=>alert("打开项目工具失败："+error.message));
+    };
+    toolbar.onkeydown=event=>{
+      const menu=event.target.closest("details[open]");
+      if(event.key==="Escape"&&menu){menu.open=false;menu.querySelector("summary").focus();}
+    };
+    toolbar.onfocusout=event=>{
+      const menu=event.target.closest("details[open]");
+      if(menu&&event.relatedTarget&&!menu.contains(event.relatedTarget))menu.open=false;
+    };
+  }
   if(s("airInput")){
     const inp = s("airInput");
     inp.addEventListener("keydown", e=>{ if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); aiReportSend(); } });
@@ -198,6 +223,8 @@ function bindAiReportEvents(){
       if(selectionEdit&&aiReportSelectionState){
         const st=aiReportSelectionState;airHideSelectionAction();airOpenRevisionModal(st.cn,st.si,st.text);return;
       }
+      const sectionData=e.target.closest('[data-section-data-id]');
+      if(sectionData){window.GaibaoSectionDataUI?.open({sectionId:sectionData.dataset.sectionDataId,stage:sectionData.dataset.sectionDataStage||'review'});return;}
       const upload=e.target.closest(".air-material-upload");
       if(upload){airOpenMaterialUpload(upload);return;}
       const web=e.target.closest(".air-web-search");
@@ -255,13 +282,19 @@ function airHandleDocPaneChange(e){
 async function airOpenIndependentModule(module){
   if(aiReportRestoreLoading)return alert("正在恢复当前项目工具，请稍候。");
   if(airHydrateCurrentWorkspace())renderAiReportMsgs();
+  if(module==="fieldDatabase")return FeasibilityFieldsUI.open();
+  if(module==="sectionData")return window.GaibaoSectionDataUI?.open();
+  if(module==="fieldFinance")return window.GaibaoFieldFinanceUI?.open();
   if(module==="delivery")return window.ReportDeliveryUI?.open();
   if(window.ProjectWorkflow?.touchModule)ProjectWorkflow.touchModule(projectWorkflow,module,{reason:"打开独立模块",value:{projectId:typeof currentProjectId!=="undefined"?currentProjectId:null}});
   if(module==="word")return exportWord();
   if(module==="report"){
-    if(!chapters.some(c=>c.sections.some(s=>s.content||s.editedHtml)))return alert("当前还没有已生成正文；你可以先完成任一小节，再单独回到这里修订和导出。");
-    if(document.querySelector("#airDocPane .air-doc-head")){airSetDocVisible(true);return;}
-    airBuildDocPane();return;
+    const pane=document.getElementById("airDocPane");
+    if(pane?.querySelector(".air-doc-head"))airSetDocVisible(true);
+    else if(chapters.some(c=>c.sections.some(s=>s.content||s.editedHtml)))airBuildDocPane();
+    else return alert("当前还没有已生成正文。完成任一小节后，即可在这里查看预览。");
+    if(window.matchMedia?.("(max-width:1080px)").matches)pane?.scrollIntoView({block:"start"});
+    return;
   }
   if(module==="logic")return airOpenLogicModule();
   if(module==="projectEdit")return airOpenProjectInfoEditor();
@@ -333,7 +366,7 @@ async function airOpenLogicModule(){
 }
 
 /* 报告预览面板：只在真正开始生成时才弹出来（不然一开始聊天区就被挤窄了），
-   之后用户可以随时用右上角"✕"收起、再用聊天区里的小按钮展开——不影响后台继续生成。 */
+   之后可在预览右上角收起，再用顶部工具栏打开。 */
 function airSetDocVisible(v){
   aiReportDocVisible = v;
   const shell = document.querySelector(".air-shell");
@@ -355,15 +388,7 @@ function airApplyDocViewState(){
   const full=pane.querySelector(".air-doc-fullscreen");if(full)full.textContent=aiReportDocFullscreen?"退出全屏":"全屏阅读";
 }
 function airRenderDocToggle(){
-  const el = document.getElementById("airDocToggle");
-  if(!el) return;
-  if(aiReportHasDoc && !aiReportDocVisible){
-    el.innerHTML = '<button type="button" class="air-doc-reopen" id="airDocReopenBtn">📄 查看报告预览</button>';
-    const btn = document.getElementById("airDocReopenBtn");
-    if(btn) btn.onclick = ()=>airSetDocVisible(true);
-  }else{
-    el.innerHTML = "";
-  }
+  document.getElementById("airOpenDoc")?.setAttribute("aria-expanded",String(aiReportDocVisible));
 }
 
 function airAutosize(el){
@@ -374,7 +399,11 @@ function airAutosize(el){
 function airPush(msg){
   if(msg.id==null) msg.id = ++aiReportMsgSeq;
   aiReportChat.push(msg);
+  const dataStage={materialResult:'materials',infoCard:'materials',calcResult:'finance',materialCheck:'review',genProgress:'generation',deliver:'generation'}[msg.kind];
+  if(dataStage)window.GaibaoSectionDataWorkflow?.notify(dataStage,'updated','当前步骤的数据状态已更新。');
   renderAiReportMsgs();
+  const scroll=document.getElementById("airConversationScroll");
+  if(scroll)scroll.scrollTop=scroll.scrollHeight;
   return msg;
 }
 function airPushLoading(label){
@@ -615,7 +644,13 @@ async function airConfirmLocation(){
     if(!checked){confirmed.push(Object.assign({},site,{candidates:undefined,skipped:true}));continue;}
     const selected=site.candidates[+checked.value];
     if(selected.locationMatch==='conflict'&&!confirm('“'+site.name+'”的候选行政区与填写地点不一致，仍要采用吗？'))return;
-    confirmed.push(Object.assign({},site,selected,{name:site.name,projectName:site.projectName||site.name,candidateName:selected.name,candidates:undefined,query:site.address||site.query,confirmed:true}));
+    const locationSite=Object.assign({},site,selected,{name:site.name,projectName:site.projectName||site.name,candidateName:selected.name,candidates:undefined,query:site.address||site.query,confirmed:true});
+    if(site.location!==selected.location){
+      delete locationSite.poiDesc;
+      delete locationSite.poiSurvey;
+      delete locationSite.competitors;
+    }
+    confirmed.push(locationSite);
   }
   aiReportSiteLocations=confirmed;const primary=confirmed.find(x=>x.role==='primary')||confirmed[0];
   aiReportLocationConfirmed=primary;aiReportLocationCandidates=primary?.candidates||[];
@@ -625,7 +660,12 @@ async function airConfirmLocation(){
   else airPush({role:"assistant",kind:"locationResult",content:"",sites:confirmed});
   // The map is a read-only companion; opening it must not block report generation.
   if(primary?.location&&typeof openProjectCityMap==='function')void openProjectCityMap(primary);
-  airSetBusy(true);if(primary?.location)await airRunSurvey(primary);await airRunSecondarySurveys(confirmed.filter(x=>x!==primary&&x.location));await airRunSuggest();airSetBusy(false);airSaveState();
+  airSetBusy(true);
+  if(primary?.location)await airRunSurvey(primary);
+  if(aiReportSiteLocations!==confirmed)return;
+  await airRunSecondarySurveys(confirmed.filter(x=>x!==primary&&x.location));
+  if(aiReportSiteLocations!==confirmed)return;
+  await airRunSuggest();airSetBusy(false);airSaveState();
 }
 
 async function airSkipLocation(){
@@ -641,13 +681,23 @@ async function airSkipLocation(){
    （/api/poi 的 search / 周边 / competitors），查到的 project.poiDesc / project.competitors
    跟标准向导写的是同一份字段，会被 surveyBrief() 自动带进后续生成的每一节里，不用额外接线。
    查不到、没配AMAP_KEY、接口挂了——都只是跳过，不能卡住后面的参数推荐和测算。 */
+function airSavePoiSurvey(site,result) {
+  if (result.location === site.location && typeof result.observedAt === 'string') {
+    site.poiSurvey = {location: result.location, observedAt: result.observedAt};
+  } else {
+    delete site.poiSurvey;
+  }
+}
+
 async function airRunSurvey(confirmedCandidate){
   const ex = aiReportExtracted;
   const kw = ((ex.location||"") + (ex.projectName||"")).trim();
   if(!kw) return;
+  const surveyDraft=project, surveySites=aiReportSiteLocations;
   const loading = airPushLoading("正在检索项目周边配套与竞品（高德地图）…");
   try{
-    const best=confirmedCandidate||aiReportLocationConfirmed;
+    const selected=confirmedCandidate||aiReportLocationConfirmed;
+    const best=surveySites.find(site=>site===selected || (selected?.id && site.id===selected.id && site.location===selected.location)) || selected;
     if(!best||!best.location){airResolve(loading,{kind:"text",content:"尚未确认地图位置，已跳过周边检索。"});return;}
     project.poiLoc = best.location; project.poiLocLabel = best.name; project.poiKw = kw;
 
@@ -657,6 +707,7 @@ async function airRunSurvey(confirmedCandidate){
       fetch("/api/poi", {method:"POST", headers:Object.assign({"Content-Type":"application/json"}, authHeaders()),
         body: JSON.stringify({action:"competitors", location: best.location})}).then(r=>r.json()).catch(()=>({ok:false})),
     ]);
+    if(project!==surveyDraft || aiReportSiteLocations!==surveySites)return;
 
     const poiLines = [];
     if(poiRes.ok){
@@ -664,7 +715,10 @@ async function airRunSurvey(confirmedCandidate){
         if(items && items.length) poiLines.push(lab+"："+items.map(p=>p.name+(p.dist!=null?"（约"+p.dist+"km）":"")).join("、"));
       });
     }
-    if(poiLines.length){project.poiDesc = poiLines.join("\n");best.poiDesc=project.poiDesc;}
+    if(poiLines.length){
+      project.poiDesc = poiLines.join("\n");best.poiDesc=project.poiDesc;
+      airSavePoiSurvey(best,poiRes);
+    }
 
     let cpText = "";
     if(cpRes.ok && (cpRes.competitors||[]).length){
@@ -689,6 +743,7 @@ async function airRunSurvey(confirmedCandidate){
 
 async function airRunSecondarySurveys(sites){
   if(!sites.length)return;
+  const surveyDraft=project, surveySites=aiReportSiteLocations;
   const loading=airPushLoading("正在按次项目精简模式检索其余 "+sites.length+" 个点位的周边差异…"),summaries=[];
   for(const site of sites){
     try{
@@ -697,9 +752,12 @@ async function airRunSecondarySurveys(sites){
         fetch("/api/poi",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),body:JSON.stringify({action:"competitors",location:site.location})}).then(r=>r.json()).catch(()=>({ok:false})),
         fetch("/api/population?lookup=1&location="+encodeURIComponent(site.address||site.query||""),{headers:authHeaders()}).then(r=>r.json()).catch(()=>({ok:false})),
       ]);
+      if(project!==surveyDraft || aiReportSiteLocations!==surveySites)return;
       const balData=await fetch("/api/poi",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),body:JSON.stringify({action:"balance",location:site.location})}).then(r=>r.json()).catch(()=>({ok:false}));
+      if(project!==surveyDraft || aiReportSiteLocations!==surveySites)return;
       const poiLines=[];if(poiRes.ok)Object.entries(poiRes.pois||{}).forEach(([label,items])=>{if(items?.length)poiLines.push(label+'：'+items.map(p=>p.name+(p.dist!=null?'（约'+p.dist+'km）':'')).join('、'));});
       site.poiDesc=poiLines.join('\n');site.competitors=cpRes.ok?(cpRes.competitors||[]).slice(0,6):[];
+      airSavePoiSurvey(site,poiLines.length?poiRes:{});
       if(popRes.ok&&popRes.item){const it=popRes.item;site.populationText=(it.street?it.city+it.district+it.street:it.city+it.district)+'常住人口约'+it.population+'万人（'+it.year+'年，来源：'+(it.source||'人工整理')+'）';}
       if(balData.ok&&(balData.resiCount+balData.jobCount)>0){const total=balData.resiCount+balData.jobCount,jobRatio=Math.round(balData.jobCount/total*100);site.balanceText='3公里内住宅小区类POI '+balData.resiCount+'个，企业/写字楼/产业园类POI '+balData.jobCount+'个，岗位类POI占比约'+jobRatio+'%';}
       summaries.push('“'+site.name+'”已取得'+(poiLines.length?poiLines.length+'类周边配套':'0类周边配套')+'、'+site.competitors.length+'个竞品候选'+(site.populationText?'、人口依据':'、人口待补')+(site.balanceText?'、职住代理指标':'、职住待补'));
@@ -1096,6 +1154,10 @@ async function aiReportRunGenerate(options){
   const ex = aiReportExtracted || {};
   const sug = aiReportSuggested;
   const domainKey_ = AI_DOMAIN_OF[sug.calcType];
+  if(sug.calcType==='gaibao' && airBusinessScenario()==='housing_conversion' && window.GaibaoSectionDataUI){
+    await window.GaibaoSectionDataUI.prepare({refresh:true});
+    await airGuardReportMutation(mutation);
+  }
   await fetchOutlines();
   let logicOutline = null;
   if(window.ReportLogicCore){
@@ -1912,7 +1974,17 @@ function airSectionMaterialHtml(chapter,section,si){
   const ids=escapeHtml(st.rules.map(r=>r.id).join(",")),required=escapeHtml(planText);
   const upload='<button type="button" class="air-material-upload" data-rule-id="'+ids+'" data-chapter="'+escapeHtml(chapter.name)+'" data-section="'+escapeHtml(section.t)+'" data-cn="'+chapter.cn+'" data-si="'+si+'">＋ 上传材料并补强本节</button>';
   const webRequirement=requirements.find(x=>x.webAllowed),schema=webRequirement?encodeURIComponent(JSON.stringify(webRequirement)):"",web=st.missing.includes("web_search")&&webRequirement?'<button type="button" class="air-web-search" data-rule-id="'+ids+'" data-chapter="'+escapeHtml(chapter.name)+'" data-section="'+escapeHtml(section.t)+'" data-query="'+escapeHtml(webRequirement.query)+'" data-requirement-schema="'+schema+'" data-required-sources="'+required+'">🌐 精确联网（最多1次/5条）</button>':'';
-  const editableRequirement=requirements[0],editSchema=editableRequirement?encodeURIComponent(JSON.stringify(editableRequirement)):"",refine=editableRequirement?'<button type="button" class="air-logic-enhance air-refine-requirement" data-requirement-schema="'+editSchema+'">🎯 调整本节数据需求</button>':'';
+  const standard=window.GaibaoSectionDataStandard;
+  const fixed=window.GaibaoSectionDataUI?.applicable() && standard?.findSection(chapter.name,section.t);
+  const editableRequirement=requirements[0],editSchema=editableRequirement?encodeURIComponent(JSON.stringify(editableRequirement)):"",refine=editableRequirement?'<button type="button" class="air-logic-enhance air-refine-requirement" data-requirement-schema="'+editSchema+'">🎯 '+(fixed?'调整本次检索条件':'调整本节数据需求')+'</button>':'';
+  if(fixed){
+    const open='<button type="button" class="air-logic-enhance" data-section-data-id="'+escapeHtml(fixed.id)+'">逐节数据核对 · 本节</button>';
+    const current=window.GaibaoSectionDataUI.context(),rows=window.GaibaoSectionDataSources.sectionPlan(fixed,current,standard,project.location||''),ready=rows.filter(r=>r.ready).length;
+    const search=rows.filter(r=>r.dataRequirement.webAllowed&&!r.ready).map(r=>'<button type="button" class="air-web-search" data-rule-id="'+escapeHtml(r.ruleId)+'" data-chapter="'+escapeHtml(chapter.name)+'" data-section="'+escapeHtml(section.t)+'" data-query="'+escapeHtml(r.dataRequirement.query)+'" data-requirement-schema="'+encodeURIComponent(JSON.stringify(r.dataRequirement))+'">搜索'+escapeHtml(r.title)+'</button>').join('');
+    return '<div class="air-section-material pending"><b>非居改保固定取数标准 · '+escapeHtml(standard.version)+'</b><span><strong>本节核心需求：</strong>'+escapeHtml(fixed.question)+'</span><span><strong>取数顺序：</strong>'+escapeHtml(fixed.sources.map(key=>standard.sourceLabels[key]).join(' → '))+'</span>'
+      +'<span>'+(current?'✅ 已核实或不适用 '+ready+' / '+rows.length+' 项；其余见清单逐项核对。':'尚未读取本轮字段；打开清单即可核对，未读取不能算缺失。')+'</span>'
+      +(search?'<details><summary>本节可网上补充的字段</summary>'+search+'</details>':'')+'<div class="air-section-material-actions">'+open+upload+enhance+'</div></div>';
+  }
   const stop='系统按“已有资料 → 知识库 → 数据接口/测算 → 必要时精确联网 → 人工材料”寻源；字段和质量门槛满足即停止，不会无边界搜索。';
   return '<div class="air-section-material '+css+'"><b>↳ '+title+'</b><span><strong>智能判断的数据需求：</strong>'+escapeHtml(exactText||"根据论证任务识别字段、时点、地域、来源和质量门槛")+'</span><span><strong>当前寻源任务：</strong>'+escapeHtml(planText||"优先使用已有项目材料、知识库、数据接口和测算结果")+'</span><span>'+stop+'</span><div class="air-section-material-actions">'+web+refine+upload+enhance+'</div></div>';
 }
@@ -2061,7 +2133,7 @@ async function airSyncOfficialHousingLogic(){
   const outline=ReportLogicCore.outline("gaibao",{businessScenario:"housing_conversion"});
   if(!outline?.chapters?.length)return {changed:false,impacts:[]};
   const beforeKey=airReportStructureKey(chapters),template=outline.chapters.map(c=>({cn:c.cn,name:c.name,checked:true,sections:c.sections.map(s=>({t:s.t,numeric:!!s.numeric,content:""}))}));
-  chapters=ProjectWorkflow.mergeReportDraft(template,chapters,reportDraftMergeOptions(domainKey,{businessScenario:"housing_conversion"}));
+  chapters=ProjectWorkflow.mergeReportDraft(template,chapters,reportDraftMergeOptions(domainKey,{businessScenario:"housing_conversion"},chapters,template));
   const changes=[];
   chapters.forEach(c=>c.sections.forEach((s,si)=>{
     if(s.pendingRevision)return;
@@ -2142,7 +2214,20 @@ function airCalculationRouteHtml(){
   return '<div class="air-card" id="airCalculationRoutes"><b>财务测算方式</b><div class="actions"><button type="button" class="btn '+(mode==='quick'?'':'ghost')+'" id="airChooseQuickCalc" aria-pressed="'+(mode==='quick')+'">关键参数输入</button><button type="button" class="btn '+(mode==='full'?'':'ghost')+'" id="airChooseFullCalc" aria-pressed="'+(mode==='full')+'">全量参数测算（推荐）</button><button type="button" class="btn" id="airStartFullCalc">进入全量财务测算 →</button></div><div style="font-size:12px;color:var(--ink-soft);">'+(mode==='full'?'逐项核对完整参数，可引用经验项目。结果需明确采用后才用于本可研。':'核对关键参数，其余沿用推荐值；适合快速初测，仍需核实默认值和来源。')+' 已有报告正文不会被自动改写。</div></div>';
 }
 
-async function airStartFullCalc(viewResult=false){
+async function airReadFieldRent(selection,type){
+  const scope=calcAirScope().research;
+  if(type!=='gaibao'||airBusinessScenario()==='commercial_renovation')throw new Error('项目数据库租金目前适用于住房改造测算');
+  if(!scope||scope.researchId!==selection.researchId||scope.runId!==selection.runId||scope.epoch!==selection.epoch)throw new Error('研究或轮次已变化，请重新打开项目数据库');
+  const query=new URLSearchParams({view:'adoption',researchId:scope.researchId,runId:scope.runId});
+  const response=await fetch('/api/feasibilityfields?'+query,{headers:authHeaders(),cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw new Error('项目数据库租金读取失败，请核对登录和研究权限后重试');
+  const data=await response.json(),rent=data.adoption;
+  if(!data.ok||data.epoch!==scope.epoch||JSON.stringify(calcAirScope().research)!==JSON.stringify(scope)||!rent||rent.code!=='T015.proposed_rent'||rent.pricingScope!=='uniform_project'||rent.version!==selection.version||typeof rent.value!=='number'||!Number.isFinite(rent.value)||rent.value<0)
+    throw new Error('已确认的统一租金、版本或研究身份已变化，请回到项目数据库核对');
+  return {...rent,...scope};
+}
+
+async function airStartFullCalc(viewResult=false,fieldSelection=null){
   if(aiReportFullCalcBusy)return;
   aiReportFullCalcBusy=true;
   try{
@@ -2155,21 +2240,38 @@ async function airStartFullCalc(viewResult=false){
     if(scope!==JSON.stringify(calcAirScope()))throw new Error('项目或研究轮次已切换');
     const type=aiReportSuggested?.calcType||calcResult?.__ctype||aiReportExtracted?.calcType||calcType;
     if(!['gaibao','rent','sale'].includes(type)||!(aiReportExtracted?.projectName||project?.name))throw new Error('请先填写并确认当前项目名称和测算类型');
+    const inputBaseline=JSON.stringify(calcParams||null),snapshotBaseline=projectWorkflow?.currentCalcSnapshotId||null;
+    const seedBaseline=JSON.stringify(calcParams||aiReportSuggested?.params||{});
+    const fieldPlan=fieldSelection?.fieldPlan;
+    const fieldRent=fieldSelection&&!fieldPlan?await airReadFieldRent(fieldSelection,type):null;
+    let fieldParams=null;
+    if(fieldPlan){
+      if(type!=='gaibao')throw new Error('此字段取数标准只适用于非居改保测算。');
+      const fresh=await window.GaibaoSectionDataUI.databaseContext();
+      const applied=window.GaibaoFieldFinance.applyPlan(fieldPlan,{scope:fresh.context.scope,version:fresh.database.version,params:calcParams||aiReportSuggested?.params||{},approvedReplacements:fieldSelection.approvedReplacements});
+      if(!applied.ok)throw new Error(applied.errors.map(e=>e.message).join('\n'));
+      fieldParams=applied.params;
+    }
+    if(scope!==JSON.stringify(calcAirScope()))throw new Error('项目或研究轮次已切换');
     if(!currentProjectId&&!window.ResearchUI?.active()){currentProjectId=genProjectId();rememberActiveProjectId(currentProjectId);}
     const expectedScope=JSON.stringify(calcAirScope());
     aiReportCalculationMode='full';
     if(await airSaveState()===false)throw new Error('可研会话保存未成功，未跳转；请重试保存，原数据仍保留');
     if(JSON.stringify(calcAirScope())!==expectedScope)throw new Error('保存期间项目或研究轮次已变化');
+    if(JSON.stringify(calcParams||null)!==inputBaseline||JSON.stringify(calcParams||aiReportSuggested?.params||{})!==seedBaseline||
+      (projectWorkflow?.currentCalcSnapshotId||null)!==snapshotBaseline)throw new Error('准备测算期间参数或采用版本已改变，请重新打开并预览；新参数已保留。');
     const ticket={version:2,scope:calcAirScope(),type,projectName:aiReportExtracted?.projectName||project.name,
-      baseline:JSON.stringify(calcParams||null),snapshotId:projectWorkflow?.currentCalcSnapshotId||null,createdAt:Date.now()};
+      baseline:JSON.stringify(calcParams||null),snapshotId:projectWorkflow?.currentCalcSnapshotId||null,createdAt:Date.now(),
+      ...(fieldRent?{fieldRentSelection:{...calcAirScope().research,version:fieldRent.version}}:{}),...(fieldPlan?{fieldPlan}: {})};
     sessionStorage.setItem('studyreport:calc-air-handoff:v2',JSON.stringify(ticket));
     const seed=calcParams||aiReportSuggested?.params||{};
-    calcType=type;scParams=JSON.parse(JSON.stringify(seed));scResult=viewResult&&calcResult?JSON.parse(JSON.stringify(calcResult)):null;scStep=scResult?2:1;
+    calcType=type;scParams=JSON.parse(JSON.stringify(fieldParams||seed));if(fieldRent)scParams.rent=fieldRent.value;
+    scResult=!fieldRent&&!fieldPlan&&viewResult&&calcResult?JSON.parse(JSON.stringify(calcResult)):null;scStep=scResult?2:1;
     calcDraftContext=calcDraftKey();calcDraftFields=null;calcDraftError='';calcExperienceSource=null;pgSelectedKey=null;pgJointCache=null;aiChat=[];
     calcSaveDraft();appMode='calc';
     if(await saveDraft(true)===false){appMode='aireport';throw new Error('测算接续状态未保存，请重试；原可研数据仍保留');}
     if(JSON.stringify(calcAirScope())!==expectedScope)throw new Error('保存期间项目已变化，未打开旧测算');
-    renderTOC();renderSheet();
+    renderTOC();renderSheet();return true;
   }catch(e){alert(e.message);}finally{aiReportFullCalcBusy=false;}
 }
 
@@ -2196,6 +2298,15 @@ async function airReturnFromFullCalc(adopt){
     if(JSON.stringify(calcParams||null)!==ticket.baseline||(projectWorkflow?.currentCalcSnapshotId||null)!==ticket.snapshotId)throw new Error('当前可研测算版本已经改变，未覆盖新版本；请重新进入测算');
     const token=window.ResearchUI?.active()?ResearchUI.capture('calculation'):null;
     if(token)await ResearchUI.guard(token);
+    let fieldRent=ticket.fieldRentSelection&&!ticket.adopted?await airReadFieldRent(ticket.fieldRentSelection,pending.type):null;
+    let fieldInputs=null;
+    if(ticket.fieldPlan&&!ticket.adopted){
+      const fresh=await window.GaibaoSectionDataUI.databaseContext();
+      const frozen=window.GaibaoFieldFinance.freezePlan(ticket.fieldPlan,{scope:fresh.context.scope,version:fresh.database.version,params:pending.params});
+      if(!frozen.ok)throw new Error(frozen.errors.map(e=>e.message).join('\n'));
+      fieldInputs=frozen.fieldInputs;
+    }
+    if(fieldRent&&pending.params.rent!==fieldRent.value)throw new Error('测算租金与所选数据库版本不一致，请在数据库确认新值或重新带入原值后再采用');
     if(!stillCurrent())throw new Error('权限核查期间项目或研究轮次已切换');
     if(JSON.stringify(calcParams||null)!==ticket.baseline||(projectWorkflow?.currentCalcSnapshotId||null)!==ticket.snapshotId)throw new Error('权限核查期间可研测算版本已经改变，未覆盖新版本');
     if(token?!ResearchUI.editable():typeof projectCanEdit==='function'&&!projectCanEdit())throw new Error('当前项目没有编辑权限，未采用测算');
@@ -2205,14 +2316,30 @@ async function airReturnFromFullCalc(adopt){
     if(!stillCurrent())throw new Error('项目已切换，未采用测算');
     if(!ticket.adopted){
       const before=calcParams||{},changed=[...new Set([...Object.keys(before),...Object.keys(pending.params)])].filter(k=>JSON.stringify(before[k])!==JSON.stringify(pending.params[k]));
+      // A recalculation with unchanged rent can retain the evidence the user already adopted.
+      const previousSnapshot=projectWorkflow.calcSnapshots?.find(s=>s.id===ticket.snapshotId);
+      const previousRent=previousSnapshot?.fieldRent;
+      const scope=ticket.scope.research;
+      if(!fieldRent&&previousRent&&scope&&previousRent.value===pending.params.rent&&before.rent===pending.params.rent&&
+        previousRent.researchId===scope.researchId&&previousRent.runId===scope.runId&&previousRent.epoch===scope.epoch)fieldRent=previousRent;
+      if(!fieldInputs&&previousSnapshot?.fieldInputs&&token&&
+        ['area','units','deco'].every(k=>previousSnapshot.params[k]===pending.params[k])&&
+        ['userId','researchId','runId','epoch'].every(k=>previousSnapshot.fieldInputs.scope[k]===token[k])){
+        fieldInputs=JSON.parse(JSON.stringify(previousSnapshot.fieldInputs));
+      }
       calcType=pending.type;calcParams=JSON.parse(JSON.stringify(pending.params));calcResult=result;aiReportCalculationMode='full';aiReportParamsConfirmed=true;
       const prior=aiReportSuggested||{};
       const sources={};for(const key of Object.keys(calcParams)){
         const unchanged=JSON.stringify(before[key])===JSON.stringify(calcParams[key]);
-        sources[key]=unchanged&&prior.sources?.[key]?prior.sources[key]:{from:'全量参数界面人工确认（不代表外部资料已核实）',sourceCode:'manual_full_calculation',requiresManualConfirmation:false};
+        const priorSource=prior.sources?.[key];
+        sources[key]=unchanged&&priorSource&&priorSource.sourceCode!=='confirmed_field_database'?priorSource:{from:'全量参数界面人工确认（不代表外部资料已核实）',sourceCode:'manual_full_calculation',requiresManualConfirmation:false};
       }
+      if(fieldRent)sources.rent={from:'本研究项目数据库，已确认统一租金 V'+fieldRent.version,sourceCode:'confirmed_field_database',requiresManualConfirmation:false};
+      if(fieldInputs)for(const key of ['area','units','deco'])sources[key]={from:'本研究已确认字段 V'+fieldInputs.version+'；'+fieldInputs.selection.scopeNote,sourceCode:'confirmed_field_database',requiresManualConfirmation:false};
       aiReportSuggested={...prior,calcType,params:JSON.parse(JSON.stringify(calcParams)),sources,keyFields:prior.keyFields||[],requiredFields:prior.requiredFields||[],calculationMode:'full'};
       const snap=ProjectWorkflow.createCalcSnapshot(projectWorkflow,calcType,calcParams,calcResult,{reason:'AI可研采用全量参数测算',confirmedBy:typeof getUser==='function'?getUser():''});
+      if(fieldRent)snap.fieldRent=fieldRent;
+      if(fieldInputs)snap.fieldInputs=fieldInputs;
       snap.inputMode='full';snap.experienceSource=pending.source?{recordId:pending.source.record.id,revision:pending.source.record.revision,projectName:pending.source.record.projectName||pending.source.record.name||'',role:'参考初值，最终参数见快照'}:null;
       ProjectWorkflow.markImpacted(chapters,changed,'已采用全量财务测算，正文保留原稿，财务相关内容待复核');
       aiReportChat=aiReportChat.filter(m=>!['calcResult','genConfirm'].includes(m.kind));
@@ -2266,32 +2393,76 @@ function airMaterialContext(){
 }
 async function airCheckWholeReportMaterials(){
   if(!window.ReportLogicCore)return airPush({role:"assistant",kind:"text",content:"逐小节生成逻辑模块未加载，暂时无法检查材料。"});
-  const context=airCaptureRestoreContext();
-  const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent";await ReportLogicCore.load(type);
-  if(!context.accepts())return;
-  const inventory=ReportLogicCore.materialInventory(type,airMaterialContext());
+  const context=airCaptureMaterialContext(),type=context.type;
+  let inventory;try{inventory=await airPrepareMaterialInventory(type,context);}catch(error){if(context.accepts())airPush({role:"assistant",kind:"text",content:"材料清单暂未读取完成："+error.message});return;}
   if(!inventory.total)return airPush({role:"assistant",kind:"text",content:"当前项目类型还没有已发布的逐小节生成逻辑，可先按原流程生成。"});
   aiReportChat=aiReportChat.filter(m=>m.kind!=="materialCheck");airPush({role:"assistant",kind:"materialCheck",inventory});airSaveState();
+}
+function airSupplementaryRequirementsHtml(inv){
+  if(!inv.fieldCount)return '';
+  const pending=inv.summary?.pendingConditions||0,gaps=inv.supportingGaps||[];
+  return '<div class="air-fixed-source-notes"><p>按统一标准核对 '+inv.fieldCount+' 个字段；同一字段可服务多个小节。'+(pending?'还有 '+pending+' 类适用条件待确认，请打开指标清单处理。':'')+'</p>'+
+    (gaps.length?'<details><summary>另有 '+gaps.length+' 项配套资料需核对原件</summary><ul>'+gaps.map(g=>'<li>'+escapeHtml(g.chapter+' / '+g.section+'：'+g.title)+'</li>').join('')+'</ul><p>字段填齐不能代替这些原件核对。生成时仍会保留待补提示。</p></details>':'')+'</div>';
 }
 function airMaterialCheckHtml(m){
   const inv=m.inventory||{summary:{},chapters:[]},sum=inv.summary||{},labels={knowledge_base:"知识库检索",web_search:"网上检索",provider:"数据接口",calculation_engine:"测算引擎",manual_upload:"人工上传",derived_section:"其他章节",system_rule:"系统规则",unclassified:"来源待确认"};
   const batch=window.WebResearch?.batchStatus?.(),batchLabel=batch?(batch.status==="completed"?"🌐 查看批量检索结果（"+batch.done+"/"+batch.total+"）":batch.status==="paused"?"🌐 批量检索已暂停（"+batch.done+"/"+batch.total+"）":"🌐 查看批量检索进度（"+batch.done+"/"+batch.total+"）"):(sum.pendingWeb?"🌐 自动批量检索网上缺口（"+sum.pendingWeb+"）":"🌐 查看已保存检索来源");
   const stat=(num,label,color)=>'<div style="border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#fff;"><b style="display:block;font-size:18px;color:'+color+';">'+(num||0)+'</b><span style="font-size:11px;color:var(--ink-soft);">'+label+'</span></div>';
-  const rowHtml=item=>{const status=item.ready?'<span style="color:var(--ok-green);">✓ 已确认找到</span>':'<span style="color:var(--red);">● 待补充/待检索</span>';const kinds=(item.sourceKinds||[]).length?item.sourceKinds:["unclassified"];const channels=kinds.map(kind=>'<span style="display:inline-block;border:1px solid '+(item.missing.includes(kind)?'#e6a5a0':'#b7ddc6')+';background:'+(item.missing.includes(kind)?'#fff0ef':'#edf8f1')+';color:'+(item.missing.includes(kind)?'var(--red)':'var(--ok-green)')+';padding:1px 5px;border-radius:8px;margin:1px;font-size:10.5px;">'+escapeHtml(labels[kind]||kind)+'</span>').join(""),req=item.dataRequirement||null,reqHtml=req?'<div style="color:var(--ok-green);margin-top:4px;">'+escapeHtml(airRequirementSummary(req))+'</div>':'',web=item.missing.includes("web_search")&&req?.webAllowed?'<button type="button" class="air-web-search" data-rule-id="'+escapeHtml(item.ruleId)+'" data-chapter="'+escapeHtml(item.chapter)+'" data-section="'+escapeHtml(item.section||item.title)+'" data-query="'+escapeHtml(req.query)+'" data-requirement-schema="'+encodeURIComponent(JSON.stringify(req))+'" data-required-sources="'+escapeHtml(item.requiredSources)+'">🌐 精确联网</button>':'';return '<tr><td style="white-space:nowrap;">第'+item.sourceNo+'项</td><td><b>'+escapeHtml(item.title)+'</b><div style="color:var(--ink-soft);margin-top:3px;white-space:pre-line;">'+escapeHtml(item.requiredSources)+'</div>'+reqHtml+'</td><td>'+channels+'</td><td><div class="air-material-row-actions">'+status+(item.blocking?'<span style="font-size:10px;color:var(--red);">重要阻断</span>':'')+(req?'<button type="button" class="air-refine-requirement" data-requirement="'+encodeURIComponent(JSON.stringify(req))+'">🎯 调整数据需求</button>':'')+web+'<button type="button" class="air-material-upload" data-rule-id="'+escapeHtml(item.ruleId)+'" data-chapter="'+escapeHtml(item.chapter)+'" data-section="'+escapeHtml(item.section||item.title)+'">＋ 上传补充</button></div></td></tr>';};
+  const rowHtml=item=>{const status=item.status==='not_applicable'?'<span>— 已确认不适用</span>':item.status==='condition_pending'?'<span style="color:#986300;">待确认是否适用</span>':item.ready?'<span style="color:var(--ok-green);">✓ 已确认找到</span>':'<span style="color:var(--red);">● 待补充/待检索</span>';const kinds=(item.sourceKinds||[]).length?item.sourceKinds:["unclassified"];const channels=kinds.map(kind=>'<span style="display:inline-block;border:1px solid '+(item.missing.includes(kind)?'#e6a5a0':'#b7ddc6')+';background:'+(item.missing.includes(kind)?'#fff0ef':'#edf8f1')+';color:'+(item.missing.includes(kind)?'var(--red)':'var(--ok-green)')+';padding:1px 5px;border-radius:8px;margin:1px;font-size:10.5px;">'+escapeHtml(labels[kind]||kind)+'</span>').join(""),req=item.dataRequirement||null,reqHtml=req?'<div style="color:var(--ok-green);margin-top:4px;">'+escapeHtml(airRequirementSummary(req))+'</div>':'',web=item.missing.includes("web_search")&&req?.webAllowed?'<button type="button" class="air-web-search" data-rule-id="'+escapeHtml(item.ruleId)+'" data-chapter="'+escapeHtml(item.chapter)+'" data-section="'+escapeHtml(item.section||item.title)+'" data-query="'+escapeHtml(req.query)+'" data-requirement-schema="'+encodeURIComponent(JSON.stringify(req))+'" data-required-sources="'+escapeHtml(item.requiredSources)+'">🌐 精确联网</button>':'';return '<tr><td style="white-space:nowrap;">第'+item.sourceNo+'项</td><td><b>'+escapeHtml(item.title)+'</b><div style="color:var(--ink-soft);margin-top:3px;white-space:pre-line;">'+escapeHtml(item.requiredSources)+'</div>'+reqHtml+'</td><td>'+channels+'</td><td><div class="air-material-row-actions">'+status+(item.blocking?'<span style="font-size:10px;color:var(--red);">重要阻断</span>':'')+(req&&!req.fixedFieldCode?'<button type="button" class="air-refine-requirement" data-requirement="'+encodeURIComponent(JSON.stringify(req))+'">🎯 调整数据需求</button>':'')+web+'<button type="button" class="air-material-upload" data-rule-id="'+escapeHtml(item.ruleId)+'" data-chapter="'+escapeHtml(item.chapter)+'" data-section="'+escapeHtml(item.section||item.title)+'">＋ 上传补充</button></div></td></tr>';};
   const content='<div class="air-card"><div class="air-step-done" style="margin-bottom:10px;"><b>材料完整性台账 · 逻辑 v'+inv.version+'</b><span>共'+inv.total+'项、'+inv.chapters.length+'章。以下来源数量允许交叉，例如同一小节可能同时需要知识库和人工材料。</span></div>'
+    +airSupplementaryRequirementsHtml(inv)
     +(aiReportCanEnhanceLogic?'<div class="air-enhance-entry-tip"><b>管理员增强模式已开启</b><span>请先生成右侧正文并持续修改；定稿后从对应小节点击“从本节成稿提炼增强规则”，AI会比较版本并交由管理员审定。</span></div>':'')
-+'<div style="display:grid;grid-template-columns:repeat(7,minmax(86px,1fr));gap:7px;margin-bottom:10px;">'+stat(sum.ready,"已确认找到","var(--ok-green)")+stat(sum.system_rule,"系统规则直接生成","var(--bp)")+stat(sum.pendingKnowledge,"需从知识库检索","var(--red)")+stat(sum.pendingWeb,"需网上检索","var(--red)")+stat(sum.pendingProvider,"需调用数据接口","var(--red)")+stat(sum.pendingCalculation,"需从测算引擎取得","var(--red)")+stat(sum.pendingManual,"需人工上传","var(--red)")+'</div>'
-    +'<div style="display:flex;gap:7px;margin-bottom:8px;flex-wrap:wrap;"><button type="button" class="btn sm ghost" id="airMaterialExpandAll">展开全部</button><button type="button" class="btn sm ghost" id="airMaterialCollapseAll">收起全部</button><button type="button" class="btn sm ghost air-material-ask" data-prompt="请把全报告'+inv.total+'项材料需求按章节列成完整Markdown表格，列出序号、材料名称、获取渠道、当前状态和是否阻断，不要省略。">让AI列完整材料表</button><button type="button" class="btn sm air-batch-web-search" id="airBatchWebSearch" '+(sum.pendingWeb||batch||window.WebResearch?.openSavedEvidence?'':'disabled')+'>'+batchLabel+'</button><button type="button" class="btn sm air-batch-material-upload" id="airBatchMaterialUpload">＋ 批量上传材料</button></div>'
++'<div class="air-material-stats">'+stat(sum.ready,"已确认找到","var(--ok-green)")+stat(sum.system_rule,"系统规则直接生成","var(--bp)")+stat(sum.pendingKnowledge,"需从知识库检索","var(--red)")+stat(sum.pendingWeb,"需网上检索","var(--red)")+stat(sum.pendingProvider,"需调用数据接口","var(--red)")+stat(sum.pendingCalculation,"需从测算引擎取得","var(--red)")+stat(sum.pendingManual,"需人工上传","var(--red)")+'</div>'
+    +'<div class="air-material-actions"><button type="button" class="btn sm ghost" id="airMaterialExpandAll">展开全部</button><button type="button" class="btn sm ghost" id="airMaterialCollapseAll">收起全部</button><button type="button" class="btn sm ghost air-material-ask" data-prompt="请把全报告'+inv.total+'项材料需求按章节列成完整Markdown表格，列出序号、材料名称、获取渠道、当前状态和是否阻断，不要省略。">让AI列完整材料表</button><button type="button" class="btn sm air-batch-web-search" id="airBatchWebSearch" '+(sum.pendingWeb||batch||window.WebResearch?.openSavedEvidence?'':'disabled')+'>'+batchLabel+'</button><button type="button" class="btn sm air-batch-material-upload" id="airBatchMaterialUpload">＋ 批量上传材料</button></div>'
     +'<div style="max-height:470px;overflow:auto;border:1px solid var(--line);border-radius:8px;">'+inv.chapters.map(g=>'<details class="air-material-chapter" style="border-bottom:1px solid var(--line);"><summary style="cursor:pointer;padding:11px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><b style="min-width:210px;">'+escapeHtml(g.chapter)+'</b><span style="color:var(--ok-green);">已找到 '+g.counts.ready+'/'+g.total+'</span><span style="color:var(--red);">需知识库检索 '+g.counts.pendingKnowledge+'</span><span style="color:var(--red);">需网搜 '+g.counts.pendingWeb+'</span><span style="color:var(--red);">需接口 '+g.counts.pendingProvider+'</span><span style="color:var(--red);">需测算 '+g.counts.pendingCalculation+'</span><span style="color:var(--red);">需上传 '+g.counts.pendingManual+'</span></summary><div style="padding:0 10px 11px;"><table class="air-material-table" style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="text-align:left;background:#f5f8fb;"><th style="padding:7px;">序号</th><th style="padding:7px;">具体需要的内容/材料</th><th style="padding:7px;">获取渠道</th><th style="padding:7px;min-width:150px;">当前状态/补充</th></tr></thead><tbody>'+g.items.map(rowHtml).join("")+'</tbody></table><button type="button" class="btn sm ghost air-material-ask" style="margin-top:8px;" data-prompt="请把'+escapeHtml(g.chapter)+'全部材料需求列成表格，并告诉我应该先补哪几项。">询问本章补充顺序</button></div></details>').join("")+'</div>'
     +'<input type="file" id="airMaterialFile" accept=".txt,.md,.doc,.docx,.pdf,.xlsx,.xls,.csv" multiple hidden>'
     +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">'+(airGenerationFlowLocked()?'<span class="air-complete-pill">整篇生成向导已锁定；来源补充与检索仍可独立操作</span>':'<button class="btn air-start-gen">先联网检索并集中确认 →</button><button class="btn" id="airBackgroundSearchGenerate">后台检索并立即开始可研生成 →</button>')+'<button class="btn ghost air-material-ask" data-prompt="请按重要程度汇总全报告必须由我人工补充的材料清单，并列成表格">仅汇总人工材料</button></div><div style="font-size:11.5px;color:var(--ink-soft);margin-top:8px;">本台账展示当前逐节材料需求与来源状态；历史上传原件另见上方材料清单。补充来源不会自动覆盖已生成正文。</div></div>';
   return airPersistentCardHtml("materials","数据与材料来源","共"+(inv.total||0)+"项；待知识库"+(sum.pendingKnowledge||0)+"、待网搜"+(sum.pendingWeb||0)+"、待人工"+(sum.pendingManual||0),content,false);
 }
 
-function airRefreshMaterialInventory(){
-  const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent",card=aiReportChat.find(m=>m.kind==="materialCheck");
-  if(card)card.inventory=ReportLogicCore.materialInventory(type,airMaterialContext());
-  renderAiReportMsgs();airApplyDocMaterialStatuses();airSaveState();
+function airCaptureMaterialContext(){
+  const context=airCaptureRestoreContext(),user=typeof getUser==='function'?getUser():null;
+  const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent",scenario=airBusinessScenario();
+  const token=context.researchMode?ResearchUI.capture('chat'):null;
+  return {type,token,accepts:()=>context.accepts()&&user===(typeof getUser==='function'?getUser():null)&&
+    type===(calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent")&&scenario===airBusinessScenario()};
+}
+function airRequireMaterialContext(context){
+  if(!context?.accepts())throw new Error('账号、项目或研究轮次已变化，请在当前项目重新操作；原材料和正文未被覆盖。');
+}
+async function airGuardMaterialWrite(context){
+  airRequireMaterialContext(context);
+  if(context.token)await ResearchUI.guard(context.token);
+  else if(typeof projectCanEdit==='function'&&!projectCanEdit())throw new Error('当前项目只有查看权限，不能补充材料。');
+  airRequireMaterialContext(context);
+}
+async function airPrepareMaterialInventory(type,context=airCaptureMaterialContext()){
+  airRequireMaterialContext(context);
+  await ReportLogicCore.load(type);airRequireMaterialContext(context);
+  if(window.GaibaoSectionDataUI?.applicable()){
+    await window.GaibaoSectionDataUI.prepare({refresh:true});airRequireMaterialContext(context);
+  }
+  return airCurrentMaterialInventory(type);
+}
+async function airRefreshMaterialInventory(context=airCaptureMaterialContext()){
+  try{
+    const inventory=await airPrepareMaterialInventory(context.type,context);
+    airRequireMaterialContext(context);
+    const card=aiReportChat.find(m=>m.kind==="materialCheck");if(card)card.inventory=inventory;
+    window.GaibaoSectionDataWorkflow?.notify('review','updated','材料或来源已更新；具体字段仍按统一标准核对。');
+    renderAiReportMsgs();airApplyDocMaterialStatuses();await airSaveState();return true;
+  }catch(error){
+    if(context.accepts())window.GaibaoSectionDataWorkflow?.notify('review','failed','清单暂未更新：'+error.message+' 请重新读取，不能据此判断资料已齐。');
+    return false;
+  }
+}
+function airCurrentMaterialInventory(type){
+  if(window.GaibaoSectionDataUI?.applicable()){
+    const context=window.GaibaoSectionDataUI.context();
+    if(!context)throw new Error('字段清单尚未完成当前资料核对，请重新读取。');
+    return window.GaibaoSectionDataSources.inventory(context,window.GaibaoSectionDataStandard,project.location||'');
+  }
+  return ReportLogicCore.materialInventory(type,airMaterialContext());
 }
 function airUpdateBatchWebButton(status){
   const button=document.getElementById("airBatchWebSearch");if(!button||!status)return;
@@ -2302,42 +2473,123 @@ async function airBatchWebPreflight(continueAfter,backgroundImmediately){
   const coverage=airReportGenerationStatus();
   if(coverage.complete&&(continueAfter||backgroundImmediately)){airOpenExistingReport("🔒 已有完整可研报告，整篇重复生成已被阻止；可单独检索来源缺口。");return;}
   if(!window.WebResearch?.batchSearchGaps)return alert("批量联网检索模块未加载，请刷新页面后重试");
-  const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent",inventory=ReportLogicCore.materialInventory(type,airMaterialContext());
-  if(coverage.complete&&!inventory.summary?.pendingWeb){if(window.WebResearch.openSavedEvidence)await window.WebResearch.openSavedEvidence();return;}
+  const capture=airCaptureMaterialContext();
   try{
-    await window.WebResearch.batchSearchGaps(inventory.items,{continueAfter:!!continueAfter&&!backgroundImmediately&&!airGenerationFlowLocked(),openReview:!backgroundImmediately,onProgress:airUpdateBatchWebButton,onAdopt:airRefreshMaterialInventory,onContinue:()=>{if(!airGenerationFlowLocked())return aiReportStartGenerate();}});
-    if(backgroundImmediately)await aiReportStartGenerate();
+    const fieldUI=window.GaibaoSectionDataUI, indicatorBatch=!!fieldUI?.applicable();
+    const inventory=indicatorBatch?null:await airPrepareMaterialInventory(capture.type,capture);
+    const fixed=indicatorBatch?fieldUI.publicSearchPlan(await fieldUI.prepare({refresh:true})):null;
+    airRequireMaterialContext(capture);
+    if(indicatorBatch&&!fixed)throw new Error('指标清单暂未读到，无法判断该查哪些公开数据。请确认本机数据库可用后重试。');
+    const items=indicatorBatch?fixed.items:inventory.items;
+    if(coverage.complete&&(indicatorBatch?!items.length:!inventory.summary?.pendingWeb)){if(window.WebResearch.openSavedEvidence)await window.WebResearch.openSavedEvidence();return;}
+    window.GaibaoSectionDataWorkflow?.notify('search','running','按固定字段标准检索公开缺口；项目专属资料仍需上传。');
+    await window.WebResearch.batchSearchGaps(items,{indicatorBatch,continueAfter:!!continueAfter&&!backgroundImmediately&&!airGenerationFlowLocked(),openReview:!backgroundImmediately,onProgress:status=>{if(capture.accepts())airUpdateBatchWebButton(status);},onAdopt:()=>airRefreshMaterialInventory(capture),onContinue:()=>{if(capture.accepts()&&!airGenerationFlowLocked())return aiReportStartGenerate();}});
+    if(capture.accepts()&&backgroundImmediately)await aiReportStartGenerate();
   }
-  catch(error){alert("批量联网检索未完成："+error.message);}
+  catch(error){if(capture.accepts())alert("批量联网检索未完成："+error.message);}
 }
 
-async function airParseProjectMaterial(file){
-  const lower=String(file.name||"").toLowerCase();let text="";
-  if(/\.(txt|md)$/.test(lower)) text=await file.text();
-  else if(lower.endsWith(".doc")){
-    if(Number(file.size||0)>12*1024*1024)throw new Error("旧版 .doc 单文件不能超过12MB");
-    const bytes=new Uint8Array(await file.arrayBuffer());let binary="";for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
-    const response=await fetch("/api/aireport",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),body:JSON.stringify({action:"parseLegacyDoc",name:file.name,dataBase64:btoa(binary)})}),data=await response.json().catch(()=>({}));
-    if(!response.ok||!data.ok)throw new Error(data.error||"旧版 .doc 解析失败，请另存为 .docx 后重试");
-    text=data.text||"";
+async function airRecognizeLocalPdfPage(page, signal){
+  const viewport=page.getViewport({scale:1});
+  const scaled=page.getViewport({scale:Math.min(2.5,2400/Math.max(viewport.width,viewport.height))});
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.ceil(scaled.width);canvas.height=Math.ceil(scaled.height);
+  const render=page.render({canvasContext:canvas.getContext('2d'),viewport:scaled});
+  const cancel=()=>render.cancel();
+  signal.addEventListener('abort',cancel,{once:true});
+  try{
+    await render.promise;
+    const dataBase64=canvas.toDataURL('image/jpeg',0.9).split(',')[1];
+    const response=await fetch('/api/local-ocr',{method:'POST',redirect:'error',signal,
+      headers:Object.assign({'Content-Type':'application/json'},authHeaders()),body:JSON.stringify({dataBase64})});
+    if([401,403,404,405,501].includes(response.status))throw Object.assign(new Error('当前无法使用本机OCR'),{ocrUnavailable:true});
+    if(!response.ok)return null;
+    const result=await response.json();
+    return result.ok?result:null;
+  }finally{
+    signal.removeEventListener('abort',cancel);
+    canvas.width=0;canvas.height=0;
   }
-  else if(lower.endsWith(".docx")){
-    if(!window.mammoth)await loadScript("mammoth.min.js");
-    text=(await window.mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()})).value||"";
-  }else if(lower.endsWith(".pdf")){
-    if(!window.pdfjsLib)await loadScript("pdf.min.js");
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc="pdf.worker.min.js";
-    const pdf=await window.pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,parts=[];
-    for(let p=1;p<=pdf.numPages;p++){const page=await pdf.getPage(p),tc=await page.getTextContent();parts.push("[第"+p+"页]\n"+tc.items.map(x=>x.str).join(" "));}
-    text=parts.join("\n\n");
-  }else if(/\.(xlsx|xls|csv)$/.test(lower)){
-    if(!window.XLSX)await loadScript("xlsx.full.min.js");
-    const wb=window.XLSX.read(await file.arrayBuffer(),{type:"array",cellFormula:true,cellDates:true});
-    text=wb.SheetNames.map(name=>"[工作表 "+name+"]\n"+window.XLSX.utils.sheet_to_csv(wb.Sheets[name])).join("\n\n");
-  }else throw new Error("暂不支持该格式，请上传 Word（.doc/.docx）、PDF、Excel、CSV、TXT 或 Markdown");
-  text=String(text||"").replace(/\n{4,}/g,"\n\n").trim();
-  if(!text)throw new Error("未提取到文字；若为扫描件PDF，请先OCR后上传");
-  return text.slice(0,80000)+(text.length>80000?"\n…（超长材料已保留前8万字）":"");
+}
+async function airParseProjectMaterial(file){
+  try{
+    if(!window.ProjectMaterialReading)await loadScript('project-material-reading.js?v=20261124.1');
+    const reader=window.ProjectMaterialReading,lower=String(file.name||"").toLowerCase();
+    if(/\.(txt|md)$/.test(lower))return reader.finish(await file.text());
+    if(lower.endsWith(".doc")){
+      if(Number(file.size||0)>12*1024*1024)throw new Error("旧版 Word 单文件不能超过12MB");
+      const response=await fetch("/api/aireport",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),body:JSON.stringify({action:"parseLegacyDoc",name:file.name,dataBase64:await airFileToBase64(file)})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.ok)throw new Error(data.error||"旧版 Word 解析失败，请另存为 .docx 后重试");
+      const plain=String(data.text||"").replace(/(?:^|\r?\n)…（超长材料已保留前8万字）\s*$/,'');
+      return reader.finish(plain,data.truncated?{originalCharacters:Number(data.originalCharacters)||0,reasonCodes:['text_limit']}:{});
+    }
+    if(lower.endsWith(".docx")){
+      if(!window.mammoth)await loadScript("mammoth.min.js");
+      const buffer=await file.arrayBuffer(),reasonCodes=[];
+      let embeddedImages=0;
+      try{
+        const result=await window.mammoth.convertToHtml({arrayBuffer:buffer},{convertImage:window.mammoth.images.imgElement(async()=>{embeddedImages++;return {};})});
+        if(result.messages?.length)reasonCodes.push('office_parse_warnings');
+        if(embeddedImages)reasonCodes.push('office_embedded_images');
+        const parsedBody=new DOMParser().parseFromString(result.value||"",'text/html').body;
+        return reader.finish(reader.flattenWordBody(parsedBody),{reasonCodes});
+      }catch{
+        const result=await window.mammoth.extractRawText({arrayBuffer:buffer});
+        return reader.finish(result.value,{reasonCodes:['office_parse_warnings']});
+      }
+    }
+    if(lower.endsWith(".pdf")){
+      if(!window.pdfjsLib)await loadScript("pdf.min.js");
+      const library=window.pdfjsLib;
+      library.GlobalWorkerOptions.workerSrc="pdf.worker.min.js";
+      const task=library.getDocument({data:await file.arrayBuffer(),isEvalSupported:false});
+      try{
+        const pdf=await task.promise;
+        const imageOps=new Set(Object.entries(library.OPS||{}).filter(([name])=>/^paint.*Image/.test(name)).map(([,code])=>code));
+        const local=['localhost','127.0.0.1','[::1]'].includes(window.location?.hostname)&&typeof getToken==='function'&&getToken();
+        const ocrDeadline=Date.now()+45000;
+        const recognizePage=local?async page=>{
+          const remaining=ocrDeadline-Date.now();
+          if(remaining<=0)return null;
+          return airRecognizeLocalPdfPage(page,AbortSignal.timeout(Math.min(15000,remaining)));
+        }:undefined;
+        return await reader.readPdf(pdf,{imageOps,recognizePage});
+      }finally{
+        if(typeof task.destroy==='function')await task.destroy().catch(()=>{});
+      }
+    }
+    if(/\.(xlsx|xls|csv)$/.test(lower)){
+      if(!window.XLSX)await loadScript("xlsx.full.min.js");
+      const dateNF='yyyy-mm-dd';
+      const wb=window.XLSX.read(await file.arrayBuffer(),{type:"array",cellFormula:true,cellDates:true,sheetStubs:true,dateNF,raw:lower.endsWith('.csv')});
+      return reader.readWorkbook(wb,sheet=>window.XLSX.utils.sheet_to_csv(sheet,{dateNF}));
+    }
+    throw new Error("暂不支持该格式，请选择 Word、PDF、Excel、CSV、TXT 或 Markdown");
+  }catch(error){
+    return {content:'',readError:String(error?.message||'文件暂时无法读取').slice(0,180),
+      readCoverage:{status:'unknown',reasonCodes:['file_read_failed','empty_text'],originalCharacters:0,returnedCharacters:0}};
+  }
+}
+function airMaterialReadBrief(file){
+  const coverage=file?.readCoverage;
+  if(!coverage)return '旧材料，未记录读取是否完整';
+  const parts=[];
+  if(coverage.unreadPages?.length)parts.push('第 '+coverage.unreadPages.slice(0,16).join('、')+' 页'+(coverage.unreadPages.length>16?'等 '+coverage.unreadPages.length+' 页':'')+'未读到文字');
+  if(coverage.sparsePages?.length)parts.push('第 '+coverage.sparsePages.slice(0,16).join('、')+' 页'+(coverage.sparsePages.length>16?'等 '+coverage.sparsePages.length+' 页':'')+'只读到少量文字，图像内容待核对');
+  if(coverage.ocrPages?.length)parts.push(coverage.ocrPages.length+' 页经本机OCR识别，数字请核对原件');
+  if(coverage.reasonCodes?.includes('text_limit'))parts.push('材料超长，仅保留前 '+Number(coverage.returnedCharacters||0).toLocaleString('zh-CN')+' 字供识别');
+  if(coverage.reasonCodes?.includes('office_parse_warnings'))parts.push('Word 部分内容可能未读全');
+  if(coverage.reasonCodes?.includes('office_embedded_images'))parts.push('Word 中的图片文字仍需核对');
+  if(coverage.reasonCodes?.includes('sheet_formula_value_unavailable'))parts.push('部分 Excel 公式没有已保存的结果，请在 Excel 重算并保存');
+  if(coverage.unreadPages?.length)parts.push('若原件是扫描件，可转成可搜索 PDF 后再读取');
+  if(file.readError)parts.push(file.readError);
+  if(coverage.status==='unknown'&&!parts.length)parts.push('未读到文字，可以核对原件或上传可搜索版本');
+  return parts.join('；')||(coverage.status==='complete'?'已提取可读文字':'部分内容仍需核对');
+}
+function airMaterialReadGaps(files){
+  const gaps=files.filter(file=>file.readCoverage&&file.readCoverage.status!=='complete');
+  return gaps.length?' '+gaps.map(file=>file.fileName+'（'+airMaterialReadBrief(file)+'）').join('；')+'。':'';
 }
 function airInitialMaterialExcerpt(text,limit){
   const raw=String(text||""),lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),keywords=/项目|地块|地址|地点|坐落|位置|街道|社区|道路|区|建设单位|委托单位|业主|改造|保障房|公租房|保租房|商业|出租|出售|面积|开工|工期|土地性质/;
@@ -2345,24 +2597,31 @@ function airInitialMaterialExcerpt(text,limit){
   [...lines.filter(x=>keywords.test(x)),...lines.slice(0,35)].forEach(line=>{const value=line.slice(0,500);if(value&&!seen.has(value)){seen.add(value);selected.push(value);}});
   return selected.join("\n").slice(0,Math.max(1200,limit||4000));
 }
-function airSavedInitialMaterials(){
+function airSavedInitialMaterials(readableOnly=true){
   const names=new Set((aiReportExtracted&&aiReportExtracted.sourceFileNames||[]).map(String));
-  return (kbEntries||[]).filter(entry=>entry&&entry.sourceType==="project_upload"&&entry.content&&(entry.intake===true||names.has(String(entry.fileName||""))));
+  return (kbEntries||[]).filter(entry=>entry&&entry.sourceType==="project_upload"&&(!readableOnly||entry.content)&&(entry.intake===true||names.has(String(entry.fileName||""))));
 }
 function airInitialMaterialRows(value){
   const supplied=Array.isArray(value&&value.files)?value.files:Array.isArray(aiReportExtracted&&aiReportExtracted.sourceFiles)?aiReportExtracted.sourceFiles:[];
-  const saved=airSavedInitialMaterials(),byName=new Map(saved.map(entry=>[String(entry.fileName||entry.title||""),entry]));
+  const saved=airSavedInitialMaterials(false),byName=new Map(saved.map(entry=>[String(entry.fileName||entry.title||""),entry]));
   const names=(aiReportExtracted&&aiReportExtracted.sourceFileNames||[]).map(fileName=>({fileName})),base=supplied.length?supplied:saved.length?saved:names;
-  const rows=base.map(entry=>{const name=String(entry.fileName||entry.name||entry.title||"未命名材料"),stored=byName.get(name)||{};return Object.assign({},stored,entry,{fileName:name,parsedChars:Number(entry.parsedChars||entry.content?.length||stored.content?.length||0),sizeBytes:Number(entry.sizeBytes||stored.sizeBytes||0),objectStored:entry.objectStored===true||stored.objectStored===true});});
+  const rows=base.map(entry=>{
+    const name=String(entry.fileName||entry.name||entry.title||"未命名材料"),stored=byName.get(name)||{};
+    const {content,...summary}=Object.assign({},stored,entry);
+    return {...summary,fileName:name,parsedChars:Number(summary.readCoverage?.returnedCharacters??entry.parsedChars??content?.length??0),
+      sizeBytes:Number(entry.sizeBytes||stored.sizeBytes||0),objectStored:entry.objectStored===true||stored.objectStored===true};
+  });
   const seen=new Set();return rows.filter(row=>row.fileName&&!seen.has(row.fileName)&&(seen.add(row.fileName),true));
 }
 function airFormatBytes(bytes){const n=Number(bytes)||0;if(!n)return "大小未记录";if(n<1024)return n+" B";if(n<1024*1024)return (n/1024).toFixed(1)+" KB";return (n/1024/1024).toFixed(1)+" MB";}
 function airMaterialResultHtml(message){
   const files=airInitialMaterialRows(message),stored=files.filter(file=>file.objectStored).length;
   const chips=files.map(file=>'<span class="air-saved-file-chip" title="'+escapeHtml(file.fileName)+'">📄 '+escapeHtml(file.fileName)+'</span>').join("");
-  const rows=files.map(file=>{const status=file.objectStored?'<b class="air-storage-ok">原件已归档</b>':'<b class="air-storage-legacy">原件未归档'+(file.storageWarning?'':'（旧上传）')+'</b>',hash=file.contentHash?'<small>SHA-256：'+escapeHtml(String(file.contentHash).slice(0,16))+'…</small>':'';return '<div class="air-saved-file-row"><span><b>'+escapeHtml(file.fileName)+'</b><small>'+airFormatBytes(file.sizeBytes)+'｜已解析 '+Number(file.parsedChars||0).toLocaleString("zh-CN")+' 字</small></span><span>'+status+hash+(file.storageWarning?'<small>'+escapeHtml(file.storageWarning)+'</small>':'')+'</span></div>';}).join("");
-  const extraction=message.extractionStatus==="degraded"?'文件已解析；AI字段抽取曾降级，信息卡仍需人工核对。':'文件已解析，并已形成待核对的信息草稿。';
-  return '<div class="air-completed-step air-material-result"><div class="air-completed-step-head"><span><b>✓ 已处理 '+files.length+' 份项目材料</b><small>'+escapeHtml(extraction)+'</small></span></div><div class="air-saved-file-chips">'+chips+'</div><div class="air-material-storage-summary"><span>解析文本：已保存到浏览器草稿，并随登录项目同步到项目数据库。</span><span>原件：'+stored+'/'+files.length+' 份已进入 SHA-256 对象存储。'+(stored<files.length?'未归档的旧文件需重新选择一次才能补存原件。':'')+'</span></div><details class="air-native-detail"><summary>查看存储详情</summary><div class="air-completed-step-detail">'+rows+'</div></details></div>';
+  const rows=files.map(file=>{const status=file.objectStored?'<b class="air-storage-ok">原件已归档</b>':'<b class="air-storage-legacy">原件未归档'+(file.storageWarning?'':'（旧上传）')+'</b>',hash=file.contentHash?'<small>SHA-256：'+escapeHtml(String(file.contentHash).slice(0,16))+'…</small>':'';return '<div class="air-saved-file-row"><span><b>'+escapeHtml(file.fileName)+'</b><small>'+airFormatBytes(file.sizeBytes)+'｜已解析 '+Number(file.parsedChars||0).toLocaleString("zh-CN")+' 字</small><small>'+escapeHtml(airMaterialReadBrief(file))+'</small></span><span>'+status+hash+(file.storageWarning?'<small>'+escapeHtml(file.storageWarning)+'</small>':'')+'</span></div>';}).join("");
+  const pending=files.filter(file=>file.readCoverage?.status!=='complete').length;
+  const extraction=message.extractionStatus==="degraded"?'可读内容已保留，项目初判暂未完成，信息卡仍需人工核对。':'已形成待核对的项目信息草稿。';
+  const previewNote='AI 初判只查看项目名称、地点、类型等相关摘录，整批摘录最多 3 万字。'+(window.GaibaoSectionDataUI?.applicable?.()?'初判里没出现的指标，请到项目指标清单核对已保存的材料。':'初判里没出现的信息，可先核对下方每份材料的读取范围。');
+  return '<div class="air-completed-step air-material-result"><div class="air-completed-step-head"><span><b>已接收 '+files.length+' 份项目材料'+(pending?'，'+pending+' 份读取情况待核对':'')+'</b><small>'+escapeHtml(extraction)+'</small></span></div><div class="air-saved-file-chips">'+chips+'</div><div class="air-material-storage-summary"><span>读取结果随项目草稿保存。</span><span>原件：'+stored+'/'+files.length+' 份已归档。'+(stored<files.length?'可重新选择未归档的原件补存。':'')+'</span></div><details class="air-native-detail"'+(pending?' open':'')+'><summary>查看材料读取和原件存储情况</summary><div class="air-completed-step-detail"><p class="air-card-note">'+escapeHtml(previewNote)+'</p>'+rows+'</div></details></div>';
 }
 async function airFileToBase64(file){
   const bytes=new Uint8Array(await file.arrayBuffer()),parts=[];for(let offset=0;offset<bytes.length;offset+=32768)parts.push(String.fromCharCode(...bytes.subarray(offset,offset+32768)));return btoa(parts.join(""));
@@ -2406,10 +2665,10 @@ function airMergeMaterialExtraction(extracted){
   current.__manual=false;current.__fromMaterials=true;current.__materialExtractionDegraded=false;current.__materialRetryAt=Date.now();
   current.analysisSites=airAnalysisSites(current);return current;
 }
-async function airRetrySavedMaterialExtraction(automatic=false){
+async function airRetrySavedMaterialExtraction(){
   if(aiReportBusy)return;
   const parsed=airSavedInitialMaterials();
-  if(!parsed.length){if(!automatic)alert("没有找到已保存的原始解析材料，请重新选择文件一次。");return;}
+  if(!parsed.length){alert("没有找到已保存的可读文字，请核对原件或重新选择可搜索的文件。");return;}
   if(document.getElementById("air_name"))airCaptureInfoCard();
   aiReportExtracted.__materialRetryAt=Date.now();airSaveState();
   const loading=airPushLoading("正在用已恢复的公网DeepSeek重新提取 "+parsed.length+" 份已保存材料…");airSetBusy(true);
@@ -2427,11 +2686,6 @@ async function airRetrySavedMaterialExtraction(automatic=false){
   }catch(error){airResolve(loading,{kind:"text",content:"重新AI提取暂未完成："+error.message+"。材料和当前填写内容均已保留，可稍后点击信息卡顶部按钮重试。"});airSaveState();}
   finally{airSetBusy(false);}
 }
-function airMaybeAutoRetryMaterialExtraction(){
-  if(aiReportMaterialAutoRetryStarted||!airMaterialExtractionNeedsRetry())return;
-  const last=Number(aiReportExtracted&&aiReportExtracted.__materialRetryAt||0);if(last&&Date.now()-last<60000)return;
-  aiReportMaterialAutoRetryStarted=true;setTimeout(()=>airRetrySavedMaterialExtraction(true),250);
-}
 async function airPrepareInitialProjectFiles(files){
   files=Array.from(files||[]);if(!files.length||aiReportBusy)return;
   const researchFile=window.ResearchUI?.active()?ResearchUI.capture('file'):null;
@@ -2440,18 +2694,38 @@ async function airPrepareInitialProjectFiles(files){
   if(totalBytes>50*1024*1024){alert("本批材料超过50MB，请分批上传，优先选择项目基本情况、资产清单和地址表。");return;}
   if(!currentProjectId&&!window.ResearchUI?.active()){currentProjectId=genProjectId();rememberActiveProjectId(currentProjectId);}
   if(!project.name)project.name="AI可研待确认项目";
+  const captured=airCaptureRestoreContext(),user=typeof getUser==='function'?getUser():null;
+  const context={accepts:()=>captured.accepts()&&user===(typeof getUser==='function'?getUser():null)};
   const loading=airPushLoading("正在本地解析 "+files.length+" 份材料，并提取项目名称、点位和类型候选…");airSetBusy(true);
   try{
     if(typeof cloudSaveNow==="function"&&getToken())await cloudSaveNow();
-    const parsed=[];for(const file of files){const content=await airParseProjectMaterial(file),storage=await airStoreProjectOriginal(file);parsed.push(Object.assign({fileName:file.name,content,sizeBytes:Number(file.size)||0,mimeType:file.type||"application/octet-stream",parsedChars:content.length},storage));}
+    const parsed=[];
+    for(const file of files){
+      airRequireMaterialContext(context);
+      const entry=await airParseProjectMaterial(file);
+      airRequireMaterialContext(context);
+      const storage=await airStoreProjectOriginal(file).catch(error=>({objectStored:false,storageWarning:"原件归档失败："+error.message}));
+      airRequireMaterialContext(context);
+      parsed.push({...entry,...storage,fileName:file.name,sizeBytes:Number(file.size)||0,
+        mimeType:file.type||"application/octet-stream",parsedChars:entry.content.length});
+    }
     if(researchFile)await ResearchUI.guard(researchFile);
-    const text=airInitialMaterialsPrompt(parsed);
+    airRequireMaterialContext(context);
+    const readable=parsed.filter(entry=>entry.content);
     parsed.forEach(entry=>{if(!kbEntries.some(x=>x.sourceType==="project_upload"&&x.fileName===entry.fileName&&x.content===entry.content))kbEntries.push({title:String(entry.fileName).replace(/\.[^.]+$/,"")||"项目材料",content:entry.content,fileName:entry.fileName,sourceType:"project_upload",ruleIds:[],intake:true,uploadedAt:Date.now()});});
     parsed.forEach(entry=>{const saved=kbEntries.find(x=>x.sourceType==="project_upload"&&x.fileName===entry.fileName&&x.content===entry.content);if(saved)Object.assign(saved,entry);});
     saveDraft();
     let data;
-    try{const response=await airResearchRequest({method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),body:JSON.stringify({action:"extract",text,materialMode:true})},'file');data=await response.json();if(!response.ok||!data.ok){const failure=new Error(data.error||"材料信息抽取失败");failure.authFailure=response.status===401||response.status===403;throw failure;}}
+    try{
+      if(!readable.length)data={ok:true,degraded:true,data:{}};
+      else{
+        const response=await airResearchRequest({method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),
+          body:JSON.stringify({action:"extract",text:airInitialMaterialsPrompt(readable),materialMode:true})},'file');
+        data=await response.json();if(!response.ok||!data.ok){const failure=new Error(data.error||"材料信息抽取失败");failure.authFailure=response.status===401||response.status===403;throw failure;}
+      }
+    }
     catch(error){if(error&&(error.authFailure||error.researchStale))throw error;data={ok:true,degraded:true,degradedReason:"AI接口暂不可用",data:{projectName:"",location:"",analysisSites:null,calcType:null,businessScenario:null,landArea:null,landPrice:null,startYear:null,owner:"",landNature:"",desc:""}};}
+    airRequireMaterialContext(context);
     const extracted=data.data||{},sourceFiles=parsed.map(({content,...entry})=>entry);
     aiReportExtracted=Object.assign({projectName:"",location:"",calcType:null,businessScenario:null,landArea:null,landPrice:null,startYear:null,owner:"",landNature:"",desc:""},extracted,{__manual:false,__fromMaterials:true,__materialExtractionDegraded:!!data.degraded,__materialRetryAt:data.degraded?Date.now():0,sourceFileNames:parsed.map(x=>x.fileName),sourceFiles});
     aiReportExtracted.analysisSites=airAnalysisSites(aiReportExtracted);
@@ -2462,84 +2736,108 @@ async function airPrepareInitialProjectFiles(files){
     airResolve(loading,{kind:"materialResult",content:"",files:sourceFiles,extractionStatus:data.degraded?"degraded":"extracted"});
     aiReportChat.push({id:++aiReportMsgSeq,role:"assistant",kind:"infoCard",content:""});
     saveDraft();airSaveState();renderAiReportMsgs();
-  }catch(error){airResolve(loading,{kind:"text",content:"批量材料解析失败："+error.message+"。你可以删减文件后重试，或直接选择测算类型手动填写。"});}
-  finally{airSetBusy(false);}
+  }catch(error){if(context.accepts())airResolve(loading,{kind:"text",content:"本批材料处理未完成："+error.message+"。你可以核对材料，或直接选择测算类型手动填写。"});}
+  finally{if(context.accepts())airSetBusy(false);}
 }
 function airOpenMaterialUpload(button){
-  aiReportMaterialTarget={ruleIds:String(button.dataset.ruleId||"").split(",").filter(Boolean),chapter:button.dataset.chapter||"",section:button.dataset.section||"",cn:button.dataset.cn||"",si:button.dataset.si===""||button.dataset.si==null?null:+button.dataset.si};
+  aiReportMaterialTarget={context:airCaptureMaterialContext(),ruleIds:String(button.dataset.ruleId||"").split(",").filter(Boolean),chapter:button.dataset.chapter||"",section:button.dataset.section||"",cn:button.dataset.cn||"",si:button.dataset.si===""||button.dataset.si==null?null:+button.dataset.si};
   const input=document.getElementById("airMaterialFile")||document.getElementById("airDocMaterialFile");
   if(input){input.value="";input.click();}
 }
 async function airHandleMaterialFiles(files){
   const target=aiReportMaterialTarget;if(!target||!files||!files.length)return;
+  const context=target.context||airCaptureMaterialContext();if(!context.accepts())return;
   const loading=airPushLoading("正在本地解析材料并关联到“"+(target.section||target.chapter||"所选逻辑项")+"”…");
+  let stored=false;
   try{
+    await airGuardMaterialWrite(context);
+    const entries=[];
     for(const file of files){
-      const text=await airParseProjectMaterial(file),title=String(file.name||"项目补充材料").replace(/\.[^.]+$/,"");
-      kbEntries.push({title,content:text,fileName:file.name,sourceType:"project_upload",ruleIds:[...target.ruleIds],chapter:target.chapter,section:target.section,uploadedAt:Date.now()});
+      const read=await airParseProjectMaterial(file),title=String(file.name||"项目补充材料").replace(/\.[^.]+$/,"");
+      airRequireMaterialContext(context);
+      entries.push({...read,title,fileName:file.name,sourceType:"project_upload",ruleIds:read.content?[...(target.ruleIds||[])]:[],chapter:target.chapter,section:target.section,uploadedAt:Date.now()});
     }
-    saveDraft();
-    const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent";
-    const inv=ReportLogicCore.materialInventory(type,airMaterialContext()),card=aiReportChat.find(m=>m.kind==="materialCheck");
+    await airGuardMaterialWrite(context);
+    kbEntries.push(...entries);stored=true;
+    if(await saveDraft()===false)throw new Error('材料仍在当前页面，但保存尚未成功，请重新保存。');
+    airRequireMaterialContext(context);
+    const inv=await airPrepareMaterialInventory(context.type,context),card=aiReportChat.find(m=>m.kind==="materialCheck");
     if(card)card.inventory=inv;
-    airResolve(loading,{kind:"text",content:"✓ 已上传并关联 "+files.length+" 份材料到“"+(target.section||target.chapter||"所选逻辑项")+"”。对应缺口已重新核验；绿色表示已找到，其他红色来源仍需补充。"});
-    renderAiReportMsgs();airApplyDocMaterialStatuses();airSaveState();
-    if(target.cn&&target.si!==null){
-      const info=airFindChapterSection(target.cn,target.si);
-      if(info&&info.section.content){
-        const rerun=airPushLoading("新材料已到位，正在只补写受影响小节“"+info.section.t+"”…");
-        await airDriveSectionGen(info.chapter,info.section,target.si,{clearFirst:true,failLabel:"材料补写失败",onDone:()=>{saveDraft();airResolve(rerun,{kind:"text",content:"✓ “"+info.section.t+"”已根据新上传材料实时补写完成。"});},onFail:()=>airResolve(rerun,{kind:"text",content:"材料已保存，但“"+info.section.t+"”自动补写失败；可在右侧点击重试，材料不会丢失。"})});
-      }
-    }
-  }catch(error){airResolve(loading,{kind:"text",content:"材料补充失败："+error.message});}
+    airResolve(loading,{kind:"text",content:"已登记 "+entries.length+" 份材料，其中 "+entries.filter(entry=>entry.content).length+" 份有可读内容并已关联到“"+(target.section||target.chapter||"所选逻辑项")+"”。"+airMaterialReadGaps(entries)+" 原报告正文已保留。请在指标清单中核对实际数据、单位和出处。"});
+    window.GaibaoSectionDataWorkflow?.notify('materials','updated','新材料已保存，字段值待核对；原正文保留。');
+    renderAiReportMsgs();airApplyDocMaterialStatuses();await airSaveState();
+  }catch(error){if(context.accepts())airResolve(loading,{kind:"text",content:(stored?"材料已接收，后续核对未完成：":"材料补充失败：")+error.message});}
 }
 
 /* 批量材料先解析、再由用户确认每份文件对应哪些逻辑项。未经确认不写入资料库，
    避免把一份材料误判成当前项目类型的全部逻辑项均已具备。 */
 async function airPrepareBatchMaterialFiles(files){
   if(!files||!files.length)return;
-  const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent";
-  await ReportLogicCore.load(type);
+  const context=aiReportMaterialTarget?.context||airCaptureMaterialContext(),type=context.type,sequence=++aiReportBatchParseSeq;
+  if(!context.accepts())return;
   const loading=airPushLoading("正在本地解析 "+files.length+" 份材料，并智能建议对应小节…");
   try{
-    aiReportBatchFiles=[];
+    await airGuardMaterialWrite(context);
+    await ReportLogicCore.load(type);airRequireMaterialContext(context);
+    const entries=[];
     for(const file of files){
-      const content=await airParseProjectMaterial(file);
-      aiReportBatchFiles.push({fileName:file.name,title:String(file.name||"项目补充材料").replace(/\.[^.]+$/,""),content,
-        suggestions:ReportLogicCore.suggestMaterialRuleLinks(type,file.name,content,8,{businessScenario:airBusinessScenario()})});
+      const read=await airParseProjectMaterial(file);
+      airRequireMaterialContext(context);if(sequence!==aiReportBatchParseSeq)return;
+      entries.push({...read,fileName:file.name,title:String(file.name||"项目补充材料").replace(/\.[^.]+$/,""),
+        suggestions:read.content?ReportLogicCore.suggestMaterialRuleLinks(type,file.name,read.content,8,{businessScenario:airBusinessScenario()}):[]});
     }
-    airResolve(loading,{kind:"text",content:"✓ 已解析 "+aiReportBatchFiles.length+" 份材料。请在弹窗中确认每份文件对应的小节后再入库；系统不会自动把它们判定为全报告材料。"});
-    airShowBatchMaterialModal(type);
-  }catch(error){airResolve(loading,{kind:"text",content:"批量材料解析失败："+error.message});}
+    if(sequence!==aiReportBatchParseSeq)return;
+    aiReportBatchFiles=entries;
+    airResolve(loading,{kind:"text",content:"已读取 "+entries.length+" 份材料。"+airMaterialReadGaps(entries)+" 请在弹窗中核对有可读内容的文件所对应的小节。"});
+    airShowBatchMaterialModal(type,{context,sequence,files:entries});
+  }catch(error){if(context.accepts()&&sequence===aiReportBatchParseSeq)airResolve(loading,{kind:"text",content:"批量材料解析失败："+error.message});}
 }
-function airShowBatchMaterialModal(type){
+function airShowBatchMaterialModal(type,batch){
+  if(!batch?.context.accepts())return;
   document.getElementById("airBatchMaterialModal")?.remove();
-  const rules=(ReportLogicCore.current(type)?.data?.rules)||[],ruleById=Object.fromEntries(rules.map(rule=>[rule.id,rule]));
-  const rows=aiReportBatchFiles.map((entry,index)=>{
+  const rules=structuredClone((ReportLogicCore.current(type)?.data?.rules)||[]),ruleById=Object.fromEntries(rules.map(rule=>[rule.id,rule]));
+  const frozenFiles=structuredClone(batch.files);
+  const rows=frozenFiles.map((entry,index)=>{
     const suggestedIds=new Set((entry.suggestions||[]).map(x=>x.ruleId)),ordered=[...(entry.suggestions||[]).map(x=>ruleById[x.ruleId]).filter(Boolean),...rules.filter(x=>!suggestedIds.has(x.id))];
     const options=['<option value="">仅存入项目资料，不标记具体小节</option>'].concat(ordered.map((rule,pos)=>'<option value="'+escapeHtml(rule.id)+'" '+(pos===0&&suggestedIds.has(rule.id)?'selected':'')+'>'+escapeHtml((suggestedIds.has(rule.id)?'★ 建议｜':'')+'第'+rule.sourceNo+'项｜'+rule.chapter+'｜'+(rule.displayTitle||rule.section))+'</option>')).join("");
-    return '<div class="air-batch-file"><div><b>'+escapeHtml(entry.fileName)+'</b><span>已提取 '+entry.content.length.toLocaleString("zh-CN")+' 字</span></div><label>关联逻辑项（可按 Ctrl/Shift 多选）</label><select class="air-batch-rule-select" data-index="'+index+'" multiple size="5">'+options+'</select></div>';
+    return '<div class="air-batch-file"><div><b>'+escapeHtml(entry.fileName)+'</b><span>已提取 '+entry.content.length.toLocaleString("zh-CN")+' 字｜'+escapeHtml(airMaterialReadBrief(entry))+'</span></div><label>关联逻辑项（可按 Ctrl/Shift 多选）</label><select class="air-batch-rule-select" data-index="'+index+'" multiple size="5"'+(!entry.content?' disabled':'')+'>'+options+'</select></div>';
   }).join("");
   const modal=document.createElement("div");modal.id="airBatchMaterialModal";modal.className="air-modal-overlay";
-  modal.innerHTML='<div class="air-modal-card air-batch-modal"><div class="air-modal-head"><div><b>批量上传材料 · 确认小节映射</b><span>智能匹配只是建议；确认后才写入项目资料并更新绿色/红色状态。</span></div><button type="button" class="air-modal-close" aria-label="关闭">×</button></div><div class="air-batch-list">'+rows+'</div><div class="air-modal-actions"><button type="button" class="btn ghost air-modal-close">取消</button><button type="button" class="btn" id="airCommitBatchMaterials">确认映射并入库</button></div></div>';
+  modal.innerHTML='<div class="air-modal-card air-batch-modal"><div class="air-modal-head"><div><b>批量上传材料 · 确认小节映射</b><span>这里只关联材料用途；字段识别后仍需核对单位、日期和出处，上传不会直接打勾或改写正文。</span></div><button type="button" class="air-modal-close" aria-label="关闭">×</button></div><div class="air-batch-list">'+rows+'</div><div class="air-modal-actions"><button type="button" class="btn ghost air-modal-close">取消</button><button type="button" class="btn" id="airCommitBatchMaterials">确认映射并入库</button></div></div>';
+  modal._airBatch={...batch,type,files:frozenFiles,rules,busy:false,committed:false};
   document.body.appendChild(modal);
   modal.querySelectorAll(".air-modal-close").forEach(button=>button.onclick=()=>modal.remove());
   document.getElementById("airCommitBatchMaterials").onclick=()=>airCommitBatchMaterials(type);
 }
-function airCommitBatchMaterials(type){
+async function airCommitBatchMaterials(type){
   const modal=document.getElementById("airBatchMaterialModal");if(!modal)return;
-  const rules=(ReportLogicCore.current(type)?.data?.rules)||[],ruleById=Object.fromEntries(rules.map(rule=>[rule.id,rule]));let linked=0;
-  modal.querySelectorAll(".air-batch-rule-select").forEach(select=>{
-    const entry=aiReportBatchFiles[+select.dataset.index];if(!entry)return;
-    const ruleIds=[...select.selectedOptions].map(x=>x.value).filter(Boolean),first=ruleById[ruleIds[0]];
-    kbEntries.push({title:entry.title,content:entry.content,fileName:entry.fileName,sourceType:"project_upload",ruleIds,
-      chapter:first?.chapter||"",section:first?.section||"",uploadedAt:Date.now()});
-    linked+=ruleIds.length;
-  });
-  modal.remove();aiReportBatchFiles=[];saveDraft();
-  const inventory=ReportLogicCore.materialInventory(type,airMaterialContext()),card=aiReportChat.find(m=>m.kind==="materialCheck");if(card)card.inventory=inventory;
-  airPush({role:"assistant",kind:"text",content:"✓ 批量材料已入库：共 "+modal.querySelectorAll(".air-batch-rule-select").length+" 份文件，确认关联 "+linked+" 个逻辑项。台账已重新核验；未关联的小节仍保持待补状态。"});
-  airApplyDocMaterialStatuses();airSaveState();
+  const batch=modal._airBatch;if(!batch||batch.type!==type||batch.busy||batch.committed)return;
+  batch.busy=true;const button=modal.querySelector('#airCommitBatchMaterials');if(button)button.disabled=true;
+  try{
+    await airGuardMaterialWrite(batch.context);
+    if(batch.sequence!==aiReportBatchParseSeq||document.getElementById('airBatchMaterialModal')!==modal)throw new Error('待确认的材料批次已变化，请重新打开当前批次。');
+    const ruleById=Object.fromEntries(batch.rules.map(rule=>[rule.id,rule])),entries=[];let linked=0;
+    modal.querySelectorAll(".air-batch-rule-select").forEach(select=>{
+      const entry=batch.files[+select.dataset.index];if(!entry)throw new Error('材料映射已失效，请重新选择文件。');
+      const ruleIds=entry.content?[...select.selectedOptions].map(x=>x.value).filter(Boolean):[];
+      if(ruleIds.some(id=>!ruleById[id]))throw new Error('关联小节已失效，请重新确认。');
+      const first=ruleById[ruleIds[0]];
+      entries.push({title:entry.title,content:entry.content,fileName:entry.fileName,readCoverage:entry.readCoverage,readError:entry.readError,sourceType:"project_upload",ruleIds,
+        chapter:first?.chapter||"",section:first?.section||"",uploadedAt:Date.now()});linked+=ruleIds.length;
+    });
+    if(entries.length!==batch.files.length)throw new Error('材料映射未完整读取，请重新打开。');
+    airRequireMaterialContext(batch.context);kbEntries.push(...entries);batch.committed=true;
+    modal.remove();if(batch.sequence===aiReportBatchParseSeq)aiReportBatchFiles=[];
+    if(await saveDraft()===false)throw new Error('材料仍在当前页面，但保存尚未成功，请重新保存。');
+    airRequireMaterialContext(batch.context);
+    const inventory=await airPrepareMaterialInventory(type,batch.context),card=aiReportChat.find(m=>m.kind==="materialCheck");if(card)card.inventory=inventory;
+    airPush({role:"assistant",kind:"text",content:"✓ 批量材料已保存：共 "+entries.length+" 份文件，确认关联 "+linked+" 个逻辑项。台账按统一标准重新核对；关联用途不等于字段已确认。原正文已保留，请核对后手动生成需要修改小节的候选稿。"});
+    window.GaibaoSectionDataWorkflow?.notify('materials','updated','批量材料已保存，字段值待核对；原正文保留。');
+    airApplyDocMaterialStatuses();await airSaveState();
+  }catch(error){
+    if(batch.context.accepts())airPush({role:"assistant",kind:"text",content:(batch.committed?'材料已接收，后续核对未完成：':'材料未入库：')+error.message});
+    else{modal.remove();alert(error.message);}
+  }finally{batch.busy=false;if(button&&!batch.committed)button.disabled=false;}
 }
 
 function airAdminLogicHeaders(adminPass){return Object.assign({"Content-Type":"application/json"},authHeaders(),adminPass?{"x-admin-pass":adminPass}:{});}
@@ -2614,9 +2912,10 @@ async function airPublishLogicEnhancement(){
 }
 function airWantsFullMaterialTable(text){return /(?:全报告|全部|完整|\d+项).*(?:材料|资料).*(?:表|清单)|(?:材料|资料).*(?:全报告|全部|完整|\d+项).*(?:表|清单)/.test(String(text||""));}
 async function airFullMaterialTableMarkdown(){
-  const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent";await ReportLogicCore.load(type);const inv=ReportLogicCore.materialInventory(type,airMaterialContext()),labels={knowledge_base:"需知识库检索",web_search:"需网上检索",provider:"需数据接口取得",calculation_engine:"需测算引擎取得",manual_upload:"需人工上传",derived_section:"需引用其他章节",system_rule:"系统规则自动填入",unclassified:"需确认来源"},cell=value=>String(value||"").replace(/\|/g,"｜").replace(/\r?\n/g,"；");
-  const rows=inv.items.map(item=>"|"+[item.sourceNo,cell(item.chapter),cell(item.title),cell(item.requiredSources),((item.sourceKinds||[]).length?item.sourceKinds:["unclassified"]).map(x=>labels[x]||x).join("、"),item.ready?"已确认找到":"待补充/待检索",item.blocking?"是":"否"].join("|")+"|").join("\n");
-  return "已按当前发布的逐小节逻辑 v"+inv.version+"列出全报告 "+inv.total+" 项材料台账（不省略）：\n\n|序号|章节|逻辑项|具体材料/数据|所需动作|当前状态|重要阻断|\n|---:|---|---|---|---|---|---|\n"+rows+"\n\n说明：‘需检索’只表示获取路径，不代表知识库或网络一定能找到；只有已取得并关联到具体规则的真实材料才显示‘已确认找到’。";
+  const context=airCaptureMaterialContext(),inv=await airPrepareMaterialInventory(context.type,context),labels={knowledge_base:"需知识库检索",web_search:"需网上检索",provider:"需数据接口取得",calculation_engine:"需测算引擎取得",manual_upload:"需人工上传",derived_section:"需引用其他章节",system_rule:"系统规则自动填入",unclassified:"需确认来源"},cell=value=>String(value??"").replace(/\|/g,"｜").replace(/\r?\n/g,"；");
+  const status=item=>({condition_pending:"待确认是否适用",not_applicable:"已确认不适用",unknown:"暂未读到，不能判断",candidate:"有候选，待确认",pending:"有候选，待确认",conflict:"存在冲突，待核对",partial:"部分具备，仍需补充"}[item.status]||(item.ready?"已确认找到":"待补充/待检索"));
+  const rows=inv.items.map((item,index)=>"|"+[cell(item.code||item.sourceNo||index+1),cell(item.chapter),cell(item.title),cell(item.requiredSources),((item.sourceKinds||[]).length?item.sourceKinds:["unclassified"]).map(x=>labels[x]||x).join("、"),status(item),item.blocking?"是":"否"].join("|")+"|").join("\n");
+  return (inv.fieldCount?"已按固定取数标准 "+inv.version+"列出 "+inv.fieldCount+" 个不同指标，共 "+inv.total+" 条小节使用关系（同一指标可供多个小节使用，不省略）":"已按当前发布的逐小节逻辑 v"+inv.version+"列出全报告 "+inv.total+" 项材料台账（不省略）")+"：\n\n|编号|章节|指标/逻辑项|具体材料/数据|所需动作|当前状态|重要阻断|\n|---|---|---|---|---|---|---|\n"+rows+"\n\n说明：‘需检索’只表示获取路径，不代表一定能找到。上传材料、关联小节和联网候选均不等于指标已经确认；固定指标须核对数值、单位、日期、出处和适用条件。";
 }
 
 /* ================= 阶段⑥ 交付：全部复用现成的导出/审查/存档逻辑 ================= */
@@ -2701,9 +3000,10 @@ function airPickCategory(calcType){
 }
 
 function renderAiReportMsgs(){
+  if(window.GaibaoSectionDataUI)document.querySelectorAll('.air-module-bar [data-module="sectionData"],.air-module-bar [data-module="fieldFinance"]').forEach(b=>{b.hidden=!window.GaibaoSectionDataUI.applicable();});
+  if(typeof appMode==='undefined'||appMode==='aireport')window.GaibaoSectionDataUI?.mount?.();
   const box = document.getElementById("airMsgs");
   if(!box) return;
-  box.style.minHeight=aiReportChat.length?"80px":"0";
   const backButton=document.getElementById("airBackStepBtn");
   const flowLocked=airGenerationFlowLocked(),coverage=airReportGenerationStatus();
   const history=flowLocked?[
@@ -2743,17 +3043,16 @@ function renderAiReportMsgs(){
     }
     const copyBtn = (m.role==="assistant" && (m.kind==="text"||m.kind==="generationIncomplete")) ? '<button class="air-msg-copy" data-copy="'+m.id+'">复制</button>' : "";
     const moduleActions={materialResult:[["materials","查看/补充材料"]],infoCard:[["projectEdit","修改项目信息"]],locationResult:[["map","地图定位"]],confirmCard:[["calculation","查看/调整测算"]],calcResult:[["calculation","查看测算"]],materialCheck:[["sources","查看所需数据来源"],["search","联网搜索"]],genProgress:[["report","查看/修订报告"]],deliver:[["report","查看/修订报告"]]}[m.kind];
-    if(flowLocked&&moduleActions)body='<div style="display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:0 0 8px">'+moduleActions.map(action=>'<button type="button" class="btn ghost air-module-action" data-module="'+action[0]+'">'+action[1]+'</button>').join('')+'</div>'+body;
+    if(flowLocked&&moduleActions)body+='<div class="air-message-actions">'+moduleActions.map(action=>'<button type="button" class="btn ghost air-module-action" data-module="'+action[0]+'">'+action[1]+'</button>').join('')+'</div>';
     const detailBtn = collapsibleText ? '<button class="air-msg-detail-toggle" data-detail-target="airMsgDetail_'+m.id+'">查看详情</button>' : "";
     const retryBtn = m.retry&&!flowLocked ? '<div style="margin-top:8px;"><button class="btn ghost air-msg-retry" data-retry="'+m.id+'" style="padding:4px 12px; font-size:11.5px;">重试</button></div>' : "";
     return '<div class="air-msg '+(m.role==="user"?"user":"assistant")+'" data-air-msg-kind="'+escapeHtml(m.kind||"text")+'">'
       +(m.role==="user"?"<b>你：</b>":"<b>AI：</b>")+copyBtn+detailBtn+body+retryBtn+'</div>';
   }).join("");
-  box.scrollTop = box.scrollHeight;
   const s = id=>document.getElementById(id);
   box.querySelectorAll('.air-module-action').forEach(button=>button.onclick=()=>airOpenIndependentModule(button.dataset.module).catch(error=>alert('打开项目工具失败：'+error.message)));
   if(s("airConfirmInfo")) s("airConfirmInfo").onclick = aiReportConfirmInfo;
-  if(s("airRetryMaterialExtraction"))s("airRetryMaterialExtraction").onclick=()=>airRetrySavedMaterialExtraction(false);
+  if(s("airRetryMaterialExtraction"))s("airRetryMaterialExtraction").onclick=()=>airRetrySavedMaterialExtraction();
   if(s("air_ctype"))s("air_ctype").onchange=()=>{const row=s("air_gaibao_scenario_row");if(row)row.style.display=s("air_ctype").value==="gaibao"?"":"none";};
   if(s("airAddSite"))s("airAddSite").onclick=()=>{airCaptureInfoCard();const sites=airAnalysisSites();if(sites.length>=6)return;sites.push({id:'site-'+(Date.now()),name:'',address:'',role:'secondary'});aiReportExtracted.analysisSites=sites;renderAiReportMsgs();};
   document.querySelectorAll('.air-site-remove').forEach(btn=>btn.onclick=()=>{airCaptureInfoCard();const sites=airAnalysisSites(),index=+btn.dataset.siteRemove,removed=sites.splice(index,1)[0];if(removed?.role==='primary'&&sites[0])sites[0].role='primary';aiReportExtracted.analysisSites=sites;renderAiReportMsgs();});
@@ -2802,12 +3101,12 @@ function renderAiReportMsgs(){
   if(s("airMaterialExpandAll"))s("airMaterialExpandAll").onclick=()=>document.querySelectorAll(".air-material-chapter").forEach(x=>x.open=true);
   if(s("airMaterialCollapseAll"))s("airMaterialCollapseAll").onclick=()=>document.querySelectorAll(".air-material-chapter").forEach(x=>x.open=false);
   if(s("airBatchMaterialUpload"))s("airBatchMaterialUpload").onclick=()=>{
-    aiReportMaterialTarget={batch:true};const input=s("airMaterialFile");if(input){input.value="";input.click();}
+    aiReportMaterialTarget={batch:true,context:airCaptureMaterialContext()};const input=s("airMaterialFile");if(input){input.value="";input.click();}
   };
   if(s("airBatchWebSearch"))s("airBatchWebSearch").onclick=()=>airBatchWebPreflight(false);
   box.querySelectorAll(".air-material-upload").forEach(button=>button.onclick=()=>airOpenMaterialUpload(button));
-  box.querySelectorAll(".air-web-search").forEach(button=>button.onclick=()=>window.WebResearch?.searchFromButton(button,()=>{const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent",card=aiReportChat.find(m=>m.kind==="materialCheck");if(card)card.inventory=ReportLogicCore.materialInventory(type,airMaterialContext());renderAiReportMsgs();airApplyDocMaterialStatuses();airSaveState();}).catch(e=>alert(e.message)));
-  box.querySelectorAll(".air-refine-requirement").forEach(button=>button.onclick=()=>{let requirement=null;try{requirement=JSON.parse(decodeURIComponent(button.dataset.requirement||""));}catch(e){}window.WebResearch?.openRequirementRefinement(requirement,()=>{const type=calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent",card=aiReportChat.find(m=>m.kind==="materialCheck");if(card)card.inventory=ReportLogicCore.materialInventory(type,airMaterialContext());renderAiReportMsgs();airApplyDocMaterialStatuses();airSaveState();});});
+  box.querySelectorAll(".air-web-search").forEach(button=>button.onclick=()=>{const context=airCaptureMaterialContext();return window.WebResearch?.searchFromButton(button,()=>airRefreshMaterialInventory(context)).catch(e=>{if(context.accepts())alert(e.message);});});
+  box.querySelectorAll(".air-refine-requirement").forEach(button=>button.onclick=()=>{const context=airCaptureMaterialContext();let requirement=null;try{requirement=JSON.parse(decodeURIComponent(button.dataset.requirement||""));}catch(e){}window.WebResearch?.openRequirementRefinement(requirement,()=>airRefreshMaterialInventory(context));});
   if(s("airMaterialFile"))s("airMaterialFile").onchange=e=>aiReportMaterialTarget?.batch?airPrepareBatchMaterialFiles([...e.target.files]):airHandleMaterialFiles([...e.target.files]);
   document.querySelectorAll(".air-msg-copy").forEach(b=>{
     b.onclick = ()=>{
@@ -2912,23 +3211,24 @@ function airRegisterAgentTools(){
   }});
   AC.registerTool("check_section_material_requirements",{schema:{type:"function",function:{name:"check_section_material_requirements",description:"检查单个章节或全报告需要哪些材料和数据，区分已确认找到、系统规则、需知识库检索、需网上检索、需数据接口、需测算引擎和需人工上传。‘需检索’不等于一定能找到。用户要求全表时必须返回当前项目类型的全部逻辑项，不得省略。",parameters:{type:"object",properties:{title:{type:"string",description:"章节标题、关键词；填写‘全报告’可取得当前逻辑库完整台账"}}}}},run:async a=>{
     if(!window.ReportLogicCore)return JSON.stringify({ok:false,error:"逐小节生成逻辑模块未加载"});
-    const type=(calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent");await ReportLogicCore.load(type);
-    const context=airMaterialContext();
-    const inventory=ReportLogicCore.materialInventory(type,context),q=String(a&&a.title||"").trim(),all=!q||/全报告|全部|所有|完整|\d+项/.test(q),nq=ReportLogicCore.normalize(q);
-    const compact=item=>({sourceNo:item.sourceNo,chapter:item.chapter,title:item.title,requiredSources:item.requiredSources,sourceKinds:item.sourceKinds,missing:item.missing,ready:item.ready,blocking:item.blocking});
-    if(all)return JSON.stringify({ok:true,scope:"all",version:inventory.version,total:inventory.total,summary:inventory.summary,chapters:inventory.chapters.map(g=>({chapter:g.chapter,total:g.total,counts:g.counts,items:g.items.map(compact)}))});
-    const hits=inventory.items.filter(item=>[item.chapter,item.section,item.title].some(text=>ReportLogicCore.normalize(text).includes(nq)||nq.includes(ReportLogicCore.normalize(text))));
-    return JSON.stringify({ok:true,scope:"matched",version:inventory.version,total:hits.length,summary:inventory.summary,items:hits.map(compact)});
+    try{
+      const context=airCaptureMaterialContext(),inventory=await airPrepareMaterialInventory(context.type,context),q=String(a&&a.title||"").trim(),all=!q||/全报告|全部|所有|完整|\d+项/.test(q),nq=ReportLogicCore.normalize(q);
+      const compact=item=>({sourceNo:item.sourceNo,code:item.code,chapter:item.chapter,title:item.title,requiredSources:item.requiredSources,sourceKinds:item.sourceKinds,missing:item.missing,ready:item.ready,status:item.status,conditionId:item.conditionId,applicable:item.applicable,blocking:item.blocking});
+      if(all)return JSON.stringify({ok:true,scope:"all",version:inventory.version,fieldCount:inventory.fieldCount,total:inventory.total,summary:inventory.summary,chapters:inventory.chapters.map(g=>({chapter:g.chapter,total:g.total,counts:g.counts,items:g.items.map(compact)}))});
+      const hits=inventory.items.filter(item=>[item.code,item.chapter,item.section,item.title].filter(Boolean).some(text=>ReportLogicCore.normalize(text).includes(nq)||nq.includes(ReportLogicCore.normalize(text))));
+      return JSON.stringify({ok:true,scope:"matched",version:inventory.version,fieldCount:inventory.fieldCount,total:hits.length,summary:inventory.summary,items:hits.map(compact)});
+    }catch(error){return JSON.stringify({ok:false,error:error.message,notice:"清单暂未读到，不能判断指标已具备。"});}
   }});
   AC.registerTool("propose_feasibility_section_revision",{schema:{type:"function",function:{name:"propose_feasibility_section_revision",description:"为一个明确小节生成候选修改稿，不覆盖正式正文；用户可在右侧报告预览或复核页接受、拒绝",parameters:{type:"object",properties:{title:{type:"string"},instruction:{type:"string"}},required:["title","instruction"]}}},validate:a=>a&&String(a.title||"").trim()&&String(a.instruction||"").trim()?{ok:true}:{ok:false,error:"必须提供小节标题和修改要求"},run:airProposeSectionRevision,label:a=>"生成章节候选稿："+a.title});
 }
 async function airRunAgent(text){
+  const materialRequest=window.ReportLogicCore&&airWantsFullMaterialTable(text)?airCaptureMaterialContext():null;
   const researchChat=window.ResearchUI?.active()?ResearchUI.capture('chat'):null;
   if(researchChat)await ResearchUI.guard(researchChat);
   const AgentCore={run:options=>window.AgentCore.run({...options,...(researchChat?{research:researchChat,isContextCurrent:()=>ResearchUI.accepts(researchChat)}:{})})};
   airRegisterAgentTools();const loading=airPushLoading("正在结合当前项目、测算和报告状态处理…");
   try{
-    if(window.ReportLogicCore&&airWantsFullMaterialTable(text)){const table=await airFullMaterialTableMarkdown();airResolve(loading,{kind:"text",content:table});airSaveState();return;}
+    if(materialRequest){const table=await airFullMaterialTableMarkdown();airRequireMaterialContext(materialRequest);airResolve(loading,{kind:"text",content:table});airSaveState();return;}
     const meta=Object.entries(aiReportSuggested&&aiReportSuggested.paramMeta||{}).map(([k,m])=>k+"="+m.label+(m.unit?'('+m.unit+')':'')).join("；");
     const history=aiReportChat.filter(m=>m.kind==="text"&&(m.role==="user"||m.role==="assistant")).slice(-10).map(m=>({role:m.role,content:m.content}));
     const logicTotal=window.ReportLogicCore?.overview(calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent")?.ruleCount||0;
@@ -2937,7 +3237,7 @@ async function airRunAgent(text){
     airResolve(loading,{kind:"text",content:res.text||"已处理。"});
     if(aiReportPendingCalcChange)airPush({role:"assistant",kind:"calcPreview"});
     airSaveState();
-  }catch(e){airResolve(loading,{kind:"text",content:"处理失败："+e.message});}
+  }catch(e){if(!materialRequest||materialRequest.accepts())airResolve(loading,{kind:"text",content:"处理失败："+e.message});}
 }
 
 /* ================= 云端存档：刷新页面不用从头再来（只覆盖对话进度，不含生成中的报告正文——
@@ -3049,9 +3349,10 @@ async function airRestoreMaterialCheck(state,context=airCaptureRestoreContext())
   if(!(state?.materialCheckOpen||hasReportFlow)||!window.ReportLogicCore||aiReportChat.some(m=>m.kind==="materialCheck"))return;
   const type=state.calcType||calcType||(calcResult&&calcResult.__ctype)||rptCtype||"rent";
   try{
-    await ReportLogicCore.load(type);
     if(!context.accepts())return;
-    const inventory=ReportLogicCore.materialInventory(type,airMaterialContext());
+    const current=airCaptureMaterialContext(),capture={...current,accepts:()=>context.accepts()&&current.accepts()};
+    const inventory=await airPrepareMaterialInventory(type,capture);
+    if(!capture.accepts()||aiReportChat.some(m=>m.kind==="materialCheck"))return;
     aiReportChat.push({id:++aiReportMsgSeq,role:"assistant",kind:"materialCheck",inventory});
   }catch(e){console.warn("恢复材料完整性台账失败",e);}
 }
@@ -3130,7 +3431,6 @@ async function airLoadState(){
       if(aiReportHasDoc&&chapters.length)airRestoreDocPaneIfNeeded();
       renderAiReportMsgs();
       // 工具恢复只补界面；不因打开项目自动创建/覆盖独立AI会话。
-      if(!aiReportRestoreError)airMaybeAutoRetryMaterialExtraction();
     }else{
       airHydrateCurrentWorkspace();
       await airRestoreMaterialCheck({hasDoc:aiReportHasDoc,calcType:airWorkspaceCalcType(projectWorkflow,calcType)},context);

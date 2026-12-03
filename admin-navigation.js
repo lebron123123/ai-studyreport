@@ -5,16 +5,24 @@
     const side = document.querySelector('.side');
     if (!side || side.querySelector('.admin-nav-groups')) return;
     const groups = [
-      ['可研编制', '▤', ['btnRefresh','btnNew','btnSeed','btnAiRules','btnExamples','btnGoldenEval']],
+      ['可研编制', '▤', ['btnRefresh','btnNew','btnSeed','btnAiRules','btnExamples','btnGoldenEval','btnTrainingSamples']],
       ['测算与研判', '▦', ['btnCalcCfg','btnAnalysisLogic']],
       ['知识与资料', '▣', ['btnRag','btnMaterials','btnWebResearch','btnWiki','btnContrib']],
-      ['项目数据', '▥', ['btnCases','btnPopulation','btnAnalysisReview']],
+      ['项目数据', '▥', ['btnFieldDatabase','btnCases','btnPopulation','btnAnalysisReview']],
       ['PPT 管理', '▱', ['btnPptTemplates','btnPptAssets']],
       ['系统运维', '⚙', ['btnAgent','btnStats']]
     ];
     const container = document.createElement('div');
     container.className = 'admin-nav-groups';
     side.insertBefore(container, side.querySelector('.nav-item'));
+    document.getElementById('btnFieldDatabase')?.addEventListener('click', () => window.FeasibilityFieldsNavigation?.open());
+    side.addEventListener('click', event => {
+      const target = event.target.closest('.nav-item');
+      if (!target || target.id === 'btnFieldDatabase') return;
+      if (window.FeasibilityFieldsNavigation?.leave() === false) {
+        event.preventDefault(); event.stopImmediatePropagation();
+      }
+    }, true);
     const panels = [];
     for (const [label, icon, ids] of groups) {
       const nodes = ids.map(id => document.getElementById(id)).filter(Boolean);

@@ -1,7 +1,11 @@
 // 非居改保：对照 calculator3.py @ 4d1c23b 的年度算法。
 // 默认按月工程付款、借款及还本计息；legacy-annual 保留旧年度算法供历史核对。
 
-window.NRCalc = (function(){
+(function(factory){
+const engine = factory();
+if (typeof window === 'object') window.NRCalc = engine;
+if (typeof module === 'object' && module.exports) module.exports = engine;
+})(function(){
 const NR_DEFAULTS = {
   vatOut: 0.09,        // 租金/收楼/工程增值税率
   vatOps: 0.06,        // 运营/财务费用进项税率
@@ -599,4 +603,4 @@ function calcPayback(years, cf){
 }
 
 return { name:'安居乐寓版', version:'anju-le-yu-v1.0', taxModelVersion:NR_TAX_MODEL_VERSION, calc: calcNonResiReform, defaults: NR_DEFAULTS, fromParams, datesFromParams, applyMonthlyLossOffset, xirr };
-})();
+});

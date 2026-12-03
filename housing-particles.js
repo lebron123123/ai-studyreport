@@ -129,8 +129,9 @@
   }
 
   function resize(s){
-    const r=s.host.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,1.5);
-    s.w=Math.max(280,Math.round(r.width));s.h=Math.max(250,Math.round(r.height));s.canvas.width=Math.round(s.w*dpr);s.canvas.height=Math.round(s.h*dpr);s.canvas.style.width=s.w+"px";s.canvas.style.height=s.h+"px";s.ctx.setTransform(dpr,0,0,dpr,0,0);
+    const dpr=Math.min(window.devicePixelRatio||1,1.5);
+    s.w=Math.max(1,s.host.clientWidth);s.h=Math.max(1,s.host.clientHeight);
+    s.canvas.width=Math.round(s.w*dpr);s.canvas.height=Math.round(s.h*dpr);s.ctx.setTransform(dpr,0,0,dpr,0,0);
     const mask=document.createElement("canvas");mask.width=s.w;mask.height=s.h;renderCity(mask.getContext("2d"),s.w,s.h);s.mask=mask;
     const targets=sampleCity(mask,s.w,s.h,s.reduced),rnd=seeded(1314+s.w);
     s.particles=targets.map((t,i)=>{

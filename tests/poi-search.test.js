@@ -30,12 +30,12 @@ test("多路地点结果按坐标去重并最多保留15个真实候选",()=>{
   assert.equal(merged.filter(x=>x.location==="1,1").length,1);
 });
 
-async function apiCall(fetchImpl){
+async function apiCall(fetchImpl,body={action:"search",address:"深圳市光明区凤凰街道光谷苑",projectName:"光谷苑保障房项目"}){
   const env={SESSION_SECRET:"poi-search-test",AMAP_KEY:"test-key"};
   const token=await signToken(env,1,"tester"),oldFetch=globalThis.fetch;
   globalThis.fetch=fetchImpl;
   try{
-    const request=new Request("http://test/api/poi",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({action:"search",address:"深圳市光明区凤凰街道光谷苑",projectName:"光谷苑保障房项目"})});
+    const request=new Request("http://test/api/poi",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify(body)});
     const response=await onRequestPost({request,env});
     return {status:response.status,data:await response.json()};
   }finally{globalThis.fetch=oldFetch;}
@@ -62,4 +62,17 @@ test("地图服务完全不可达时返回可操作错误而不是fetch failed",
   assert.equal(result.data.code,"MAP_PROVIDER_UNREACHABLE");
   assert.match(result.data.error,/地图服务当前不可达/);
   assert.doesNotMatch(result.data.error,/fetch failed/i);
+});
+
+test("周边接口仅在取得真实地点时返回查询时间和查询中心坐标",async()=>{
+  const location="114.01,22.54";
+  const before=Date.now();
+  const result=await apiCall(async()=>Response.json({status:"1",pois:[{name:"测试车站",distance:"120"}]}),{location});
+  assert.equal(result.status,200);
+  assert.equal(result.data.location,location);
+  const observedAt=Date.parse(result.data.observedAt);
+  assert.ok(observedAt>=before && observedAt<=Date.now());
+  const empty=await apiCall(async()=>Response.json({status:"1",pois:[]}),{location});
+  assert.equal(empty.status,200);
+  assert.equal('observedAt' in empty.data,false);
 });

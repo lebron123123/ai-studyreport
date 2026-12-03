@@ -38,7 +38,13 @@ async function fingerprint(schema){
 }
 try{
   await client.connect();
-  for(const schema of schemas)await client.query(`CREATE SCHEMA ${quote(schema)}`);
+  for(const schema of schemas){
+    await client.query(`CREATE SCHEMA ${quote(schema)}`);
+    await client.query(`SET search_path TO ${quote(schema)}, public`);
+    // Migrations reference the base projects table. Triggers must be tested on
+    // this isolated copy, never on the fallback table in the public schema.
+    await client.query(fs.readFileSync(path.join(root,'local-server/schema-postgres.sql'),'utf8'));
+  }
   await apply(schemas[0],files);
   const emptyHash=await fingerprint(schemas[0]);
   await apply(schemas[0],files);

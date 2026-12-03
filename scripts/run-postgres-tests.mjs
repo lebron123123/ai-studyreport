@@ -4,6 +4,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import pg from '../local-server/node_modules/pg/lib/index.js';
+import {createD1Shim} from '../local-server/d1-shim.js';
+import {publishFeasibilityCatalog} from '../local-server/publish-feasibility-catalog.mjs';
 import {runTestSuite,selectTestFiles} from './run-tests.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -27,6 +29,8 @@ try{
   for(const file of fs.readdirSync(path.join(root,'migrations')).filter(x=>/^\d{4}_.+\.sql$/.test(x)).sort())await connection.query(fs.readFileSync(path.join(root,'migrations',file),'utf8'));
   await connection.query('INSERT INTO users(username,pass_hash,salt,created_at) VALUES($1,$2,$3,$4)',['[系统测试]数据库门禁','disabled-no-login','disabled',Date.now()]);
   await connection.end();connection=null;
+  const testDb=createD1Shim(url.toString());
+  try { await publishFeasibilityCatalog(testDb); } finally { await testDb._close(); }
   console.log('已创建全新隔离测试库：'+name+'（无用户数据）');
   const env={...process.env,AGENT_TEST_DATABASE_URL:url.toString(),TEST_DATABASE_URL:url.toString(),REQUIRE_DATABASE_TESTS:'1'};
   for(const command of [['local-server/check-migrations.js','--require-db']]){

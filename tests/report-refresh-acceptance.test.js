@@ -6,6 +6,21 @@ const WF=require('../project-workflow.js');
 const clone=x=>JSON.parse(JSON.stringify(x));
 const report=fs.readFileSync(require.resolve('../report.js'),'utf8');
 const air=fs.readFileSync(require.resolve('../aireport.js'),'utf8');
+test('同章唯一的旧竞品节保留原文和锁定，新旧并存或标题重复时不猜测迁移',()=>{
+  const options=vm.runInNewContext(report.slice(report.indexOf('function reportDraftMergeOptions('),report.indexOf('function stepDomain('))+'; reportDraftMergeOptions;', {project:{}});
+  const market='项目市场分析',legacy='竞品与租金水平分析',current='供给分析：竞品与租金水平分析';
+  const chapter=(sections,name=market)=>({cn:'三',name,sections});
+  const oldSection={t:legacy,content:'原有正文',locked:true},newSection={t:current,content:'新标题已接受正文'};
+  const template=[chapter([{t:current}])],old=[chapter([oldSection])];
+  const opts=(from,to)=>options('baozhang_gaibao',{},from,to);
+  const migrated=WF.mergeReportDraft(template,old,opts(old,template))[0].sections[0];
+  assert.equal(migrated.t,current);assert.equal(migrated.content,oldSection.content);assert.equal(migrated.locked,true);
+  const both=[chapter([oldSection,newSection])];
+  assert.equal(WF.mergeReportDraft(template,both,opts(both,template))[0].sections[0].content,newSection.content);
+  for(const [from,to] of [[both,template],[[chapter([oldSection,oldSection])],template],[old,[chapter([{t:current},{t:current}])]],[old,[chapter([{t:current},{t:legacy}])]],[[chapter([oldSection],'其他章')],template],[[...old,...old],template]]){
+    assert.equal(opts(from,to).sectionAliases[market+'|'+current],undefined);
+  }
+});
 function fixture(){
   return [{cn:'一',name:'总论',checked:true,sections:Array.from({length:41},(_,i)=>({t:'小节'+i,content:'正文'+i,logicSnapshot:{version:19,rules:[{id:String(i),writingLogic:'正式规则'+i}]},syncStatus:'current'}))}];
 }

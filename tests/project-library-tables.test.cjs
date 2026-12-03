@@ -25,3 +25,19 @@ test('formal and legacy research lifecycle filters are independent and actions r
  const viewer=libraryTables([{...p,permissions:{view:true}}],[{id:'r1',title:'只读研究',role:'viewer'}],'','updated');assert.doesNotMatch(viewer,/data-pm-purge|data-pm-archive|data-pm-study-action/);
  const editor=libraryTables([],[{id:'r2',title:'本人研究',role:'owner'}],'','updated');assert.match(editor,/data-pm-study-action="restart"/);assert.match(editor,/data-pm-study-action="abandon"/);
 });
+test('筛选和排序作用于全部项目，末页和统计件数一致',()=>{
+  const projects=Array.from({length:28},(_,i)=>({id:'p'+i,name:'样本'+String(i).padStart(2,'0'),type:'rent',district:i<25?'南山区':'罗湖区',street:'测试街道'}));
+  const html=libraryTables(projects,[],'测试街道','name',{},false,'active',{district:'南山区'},{project:2});
+  assert.match(html,/共 25 条 · 第 2 \/ 2 页/);
+  assert.match(html,/data-pm-select="p20">样本20<\/button>/);
+  assert.doesNotMatch(html,/data-pm-select="p19"|data-pm-select="p25"/);
+  assert.equal((html.match(/data-pm-select=/g)||[]).length,5);
+});
+test('区街只读本项目原台账字段，多表有冲突或只有右侧对照栏时留空',async()=>{
+  const {splitPortfolioFields}=await import('../project-map/portfolio-fields.mjs');
+  const {ledgerArea}=require('../project-manager.js');
+  const row=fields=>({fields:fields.map(([label,value])=>({label,value}))});
+  const first=row([['项目名称','A'],['行政区','南山区'],['所在街道','测试街道'],['项目名称','B'],['所属街道','别处街道']]);
+  assert.deepEqual(ledgerArea({records:[first]},splitPortfolioFields),{district:'南山区',street:'测试街道'});
+  assert.deepEqual(ledgerArea({records:[first,row([['所在街道','冲突街道'],['详细地址','虚构区虚构街道']])]},splitPortfolioFields),{district:'南山区'});
+});
