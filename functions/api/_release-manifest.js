@@ -73,9 +73,9 @@ export default {
     }
   },
   "migrations": {
-    "count": 44,
-    "latest": "0044_data_center_business_records.sql",
-    "orderedListSha256": "8ed900d2e95dc047d6ec4e834bff7950eb8b1aa3a0b1b71f389b9d0e7eee9fa7"
+    "count": 45,
+    "latest": "0045_feasibility_legacy_reviewed_fields.sql",
+    "orderedListSha256": "d6b7490e8876423ae8d77c97d404d5b6c04b0c08fcfb499eeacfe9824f86cf98"
   },
   "capabilities": {
     "evidenceSigningGate": {
